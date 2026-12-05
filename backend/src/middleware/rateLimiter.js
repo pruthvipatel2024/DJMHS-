@@ -28,4 +28,18 @@ const authLimiter = rateLimit({
   },
 });
 
-module.exports = { apiLimiter, authLimiter };
+// Public Inquiry Spam Protection Limiter
+const inquiryLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000, // 15 minutes window
+  max: 10, // Max 10 inquiry submissions per IP per 15 minutes
+  standardHeaders: true,
+  legacyHeaders: false,
+  validate: { trustProxy: false },
+  message: {
+    success: false,
+    error: 'Rate Limit Exceeded',
+    message: 'Too many inquiry submissions from this IP address. Please wait a few minutes before trying again.',
+  },
+});
+
+module.exports = { apiLimiter, authLimiter, inquiryLimiter };

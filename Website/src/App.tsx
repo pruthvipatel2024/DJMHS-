@@ -1,90 +1,108 @@
 import React, { useState, useEffect } from 'react';
-import { Language, translations } from './translations';
+import { Routes, Route, Navigate, useParams, useLocation } from 'react-router-dom';
+import { translations } from './translations';
+import {
+  Language,
+  DEFAULT_LANGUAGE,
+  isSupportedLanguage,
+  getPageKeyFromPath,
+} from './routes.config';
 import { Navbar } from './components/Navbar';
-import { Hero } from './components/Hero';
-import { Introduction } from './components/Introduction';
-import { AboutSection } from './components/AboutSection';
-import { AcademicsSection } from './components/AcademicsSection';
-import { CampusLife } from './components/CampusLife';
-import { AchievementsSection } from './components/AchievementsSection';
-import { NewsSection } from './components/NewsSection';
-import { GallerySection } from './components/GallerySection';
-import { SharedJourney } from './components/SharedJourney';
-import { ContactSection } from './components/ContactSection';
 import { Footer } from './components/Footer';
 import { EnquiryModal } from './components/EnquiryModal';
+import { HomePage } from './pages/HomePage';
+import { AboutPage } from './pages/AboutPage';
+import { AcademicsPage } from './pages/AcademicsPage';
+import { FacilitiesPage } from './pages/FacilitiesPage';
+import { GalleryPage } from './pages/GalleryPage';
+import { AchievementsPage } from './pages/AchievementsPage';
+import { ContactPage } from './pages/ContactPage';
+import { NotFoundPage } from './pages/NotFoundPage';
 
-export const App: React.FC = () => {
-  const [lang, setLang] = useState<Language>('en');
+const ScrollToTop: React.FC = () => {
+  const { pathname } = useLocation();
+  useEffect(() => {
+    window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+  }, [pathname]);
+  return null;
+};
+
+const LanguageShell: React.FC = () => {
+  const { lang: rawLang } = useParams<{ lang: string }>();
+  const location = useLocation();
   const [enquiryModalOpen, setEnquiryModalOpen] = useState(false);
 
+  const lang: Language = isSupportedLanguage(rawLang) ? rawLang : DEFAULT_LANGUAGE;
+  const isValidLang = isSupportedLanguage(rawLang);
   const t = translations[lang];
+  const currentPage = getPageKeyFromPath(location.pathname) || 'notFound';
 
-  useEffect(() => {
-    // Set html lang attribute and class for typography
-    document.documentElement.lang = lang;
-    document.documentElement.className = `scroll-smooth lang-${lang}`;
-  }, [lang]);
+  if (!isValidLang) {
+    return (
+      <div className={`min-h-screen flex flex-col font-sans bg-[#FAF8F5] text-slate-900 lang-${DEFAULT_LANGUAGE}`}>
+        <Navbar
+          lang={DEFAULT_LANGUAGE}
+          currentPage="notFound"
+          t={translations[DEFAULT_LANGUAGE]}
+          onOpenEnquire={() => setEnquiryModalOpen(true)}
+        />
+        <main className="flex-grow">
+          <NotFoundPage lang={DEFAULT_LANGUAGE} />
+        </main>
+        <Footer lang={DEFAULT_LANGUAGE} t={translations[DEFAULT_LANGUAGE]} />
+        <EnquiryModal
+          isOpen={enquiryModalOpen}
+          onClose={() => setEnquiryModalOpen(false)}
+          lang={DEFAULT_LANGUAGE}
+          t={translations[DEFAULT_LANGUAGE]}
+        />
+      </div>
+    );
+  }
 
   return (
     <div className={`min-h-screen flex flex-col font-sans bg-[#FAF8F5] text-slate-900 lang-${lang}`}>
-      {/* 1. Header & Navigation */}
       <Navbar
         lang={lang}
-        setLang={setLang}
+        currentPage={currentPage}
         t={t}
         onOpenEnquire={() => setEnquiryModalOpen(true)}
       />
 
-      {/* Main Page Sections matching reference design video */}
       <main className="flex-grow">
-        {/* 2. Hero Section */}
-        <Hero
-          t={t}
-          onOpenEnquire={() => setEnquiryModalOpen(true)}
-        />
-
-        {/* 3. Introduction & Core Values Strip */}
-        <Introduction t={t} />
-
-        {/* 4. About The School (4 Narrative Pillars) */}
-        <AboutSection t={t} />
-
-        {/* 5. Academics Section (Deep Navy) */}
-        <AcademicsSection t={t} />
-
-        {/* 6. Campus Life (Bento Photo Grid) */}
-        <CampusLife t={t} />
-
-        {/* 7. Achievements Showcase */}
-        <AchievementsSection t={t} />
-
-        {/* 9. News & Events */}
-        <NewsSection t={t} />
-
-        {/* 10. Photo Gallery (Filterable + Lightbox) */}
-        <GallerySection t={t} />
-
-        {/* 11. Shared Journey & Social Feed */}
-        <SharedJourney
-          t={t}
-          onOpenEnquire={() => setEnquiryModalOpen(true)}
-        />
-
-        {/* 12. Contact & Live Admission Enquiry Form (Deep Navy) */}
-        <ContactSection t={t} />
+        <Routes>
+          <Route index element={<HomePage lang={lang} t={t} onOpenEnquire={() => setEnquiryModalOpen(true)} />} />
+          <Route path="about" element={<AboutPage lang={lang} t={t} onOpenEnquire={() => setEnquiryModalOpen(true)} />} />
+          <Route path="academics" element={<AcademicsPage lang={lang} t={t} />} />
+          <Route path="facilities" element={<FacilitiesPage lang={lang} t={t} />} />
+          <Route path="gallery" element={<GalleryPage lang={lang} t={t} />} />
+          <Route path="achievements" element={<AchievementsPage lang={lang} t={t} />} />
+          <Route path="contact" element={<ContactPage lang={lang} t={t} />} />
+          <Route path="*" element={<NotFoundPage lang={lang} />} />
+        </Routes>
       </main>
 
-      {/* 13. Institutional Footer */}
-      <Footer t={t} />
+      <Footer lang={lang} t={t} />
 
-      {/* Quick Admission Enquiry Modal */}
       <EnquiryModal
         isOpen={enquiryModalOpen}
         onClose={() => setEnquiryModalOpen(false)}
+        lang={lang}
         t={t}
       />
     </div>
+  );
+};
+
+export const App: React.FC = () => {
+  return (
+    <>
+      <ScrollToTop />
+      <Routes>
+        <Route path="/" element={<Navigate to="/en/" replace />} />
+        <Route path="/:lang/*" element={<LanguageShell />} />
+      </Routes>
+    </>
   );
 };
 

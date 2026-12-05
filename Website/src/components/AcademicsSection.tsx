@@ -1,12 +1,16 @@
 import React from 'react';
 import { ArrowUpRight } from 'lucide-react';
 import { Translations } from '../translations';
+import { extraTranslations } from '../pageTranslations';
+import { Language } from '../routes.config';
 
 interface AcademicsSectionProps {
+  lang?: Language;
   t: Translations;
 }
 
-export const AcademicsSection: React.FC<AcademicsSectionProps> = ({ t }) => {
+export const AcademicsSection: React.FC<AcademicsSectionProps> = ({ lang = 'en', t }) => {
+  const extra = extraTranslations[lang];
   return (
     <section id="academics" className="py-20 lg:py-28 bg-[#0B192C] text-white">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
@@ -17,11 +21,11 @@ export const AcademicsSection: React.FC<AcademicsSectionProps> = ({ t }) => {
             <div className="text-xs font-bold uppercase tracking-widest text-[#D4C3A3]">
               {t.academics.tag}
             </div>
-            <h2 className="font-display text-3xl sm:text-5xl md:text-6xl font-normal text-white leading-[1.1] tracking-tight">
+            <h2 className="font-display text-3xl sm:text-5xl md:text-6xl font-normal text-white leading-[1.15] tracking-tight">
               {t.academics.title}
             </h2>
             <p className="text-slate-300 text-sm sm:text-base leading-relaxed pt-2 max-w-md">
-              Our curriculum blends GSEB state board excellence with rigorous academic coaching, practical science laboratory training, and commerce foundational skills.
+              {extra.academicsExtra.subtitle}
             </p>
           </div>
 

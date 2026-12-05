@@ -1,12 +1,15 @@
 import React from 'react';
-import { ArrowUpRight, Calendar, Tag } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { ArrowUpRight, Calendar } from 'lucide-react';
 import { Translations } from '../translations';
+import { Language, buildPath } from '../routes.config';
 
 interface NewsSectionProps {
+  lang?: Language;
   t: Translations;
 }
 
-export const NewsSection: React.FC<NewsSectionProps> = ({ t }) => {
+export const NewsSection: React.FC<NewsSectionProps> = ({ lang = 'en', t }) => {
   return (
     <section id="news" className="py-20 lg:py-28 bg-white border-b border-slate-200/60">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
@@ -21,13 +24,13 @@ export const NewsSection: React.FC<NewsSectionProps> = ({ t }) => {
               {t.news.title}
             </h2>
           </div>
-          <a
-            href="#contact"
+          <Link
+            to={buildPath(lang, 'contact')}
             className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-slate-900 hover:text-[#A47E1B] transition-colors group"
           >
             <span>{t.news.viewAll}</span>
             <ArrowUpRight className="w-4 h-4 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-transform" />
-          </a>
+          </Link>
         </div>
 
         {/* 3 News / Events Cards */}

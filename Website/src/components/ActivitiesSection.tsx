@@ -1,12 +1,16 @@
 import React from 'react';
 import { ArrowUpRight } from 'lucide-react';
 import { Translations } from '../translations';
+import { extraTranslations } from '../pageTranslations';
+import { Language } from '../routes.config';
 
 interface ActivitiesSectionProps {
+  lang?: Language;
   t: Translations;
 }
 
-export const ActivitiesSection: React.FC<ActivitiesSectionProps> = ({ t }) => {
+export const ActivitiesSection: React.FC<ActivitiesSectionProps> = ({ lang = 'en', t }) => {
+  const extra = extraTranslations[lang];
   return (
     <section id="activities" className="py-20 lg:py-28 bg-white border-b border-slate-200/60">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
@@ -21,7 +25,7 @@ export const ActivitiesSection: React.FC<ActivitiesSectionProps> = ({ t }) => {
               {t.activities.title}
             </h2>
             <p className="text-slate-600 text-sm sm:text-base leading-relaxed pt-2">
-              Co-curricular activities, team athletics, and cultural arts form an integral pillar of our student life, building teamwork, resilience, and creative expression.
+              {extra.facilitiesExtra.activitiesSubtitle}
             </p>
           </div>
 

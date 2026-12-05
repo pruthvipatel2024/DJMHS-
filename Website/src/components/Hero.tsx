@@ -1,13 +1,16 @@
 import React from 'react';
+import { Link } from 'react-router-dom';
 import { ArrowUpRight, ArrowDown } from 'lucide-react';
 import { Translations } from '../translations';
+import { Language, buildPath } from '../routes.config';
 
 interface HeroProps {
+  lang: Language;
   t: Translations;
   onOpenEnquire: () => void;
 }
 
-export const Hero: React.FC<HeroProps> = ({ t, onOpenEnquire }) => {
+export const Hero: React.FC<HeroProps> = ({ lang, t }) => {
   return (
     <section className="relative min-h-[90vh] lg:min-h-screen flex items-center pt-24 pb-16 overflow-hidden bg-[#0B192C]">
       {/* Hero Background Image - Principal (Clear, Clean, and Uncropped) */}
@@ -53,21 +56,21 @@ export const Hero: React.FC<HeroProps> = ({ t, onOpenEnquire }) => {
 
           {/* Dual Call-to-Action Buttons */}
           <div className="flex flex-wrap items-center gap-4 pt-2">
-            <a
-              href="#about"
+            <Link
+              to={buildPath(lang, 'about')}
               className="px-6 py-3.5 bg-[#D4C3A3] hover:bg-[#C5A880] text-[#0B192C] font-bold text-xs uppercase tracking-wider rounded flex items-center gap-2 transition-all shadow-md group cursor-pointer"
             >
               <span>{t.hero.discoverBtn}</span>
               <ArrowUpRight className="w-4 h-4 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-transform" />
-            </a>
+            </Link>
 
-            <a
-              href="#contact"
+            <Link
+              to={buildPath(lang, 'contact')}
               className="px-6 py-3.5 bg-transparent hover:bg-white/10 text-white border border-white/40 font-bold text-xs uppercase tracking-wider rounded flex items-center gap-2 transition-all group cursor-pointer"
             >
               <span>{t.hero.getInTouchBtn}</span>
               <ArrowUpRight className="w-4 h-4 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-transform" />
-            </a>
+            </Link>
           </div>
         </div>
       </div>

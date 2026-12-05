@@ -18,6 +18,56 @@ const getInquiries = async (req, res, next) => {
 
 const createInquiry = async (req, res, next) => {
   try {
+    const {
+      studentName,
+      parentName,
+      phone,
+      email,
+      targetStandardId,
+      notes,
+      website, // Honeypot field for spam protection
+    } = req.body || {};
+
+    // Honeypot check: bots often fill hidden fields like "website"
+    if (website && String(website).trim().length > 0) {
+      return res.status(400).json({
+        success: false,
+        error: 'Spam Detected',
+        message: 'Submission rejected by spam protection.',
+      });
+    }
+
+    const cleanStudentName = String(studentName || parentName || '').trim();
+    const cleanParentName = String(parentName || studentName || '').trim();
+    const cleanPhone = String(phone || '').replace(/\s+/g, '').trim();
+    const cleanEmail = email ? String(email).trim() : null;
+    const cleanNotes = notes ? String(notes).trim().slice(0, 2000) : null;
+
+    if (cleanStudentName.length < 2 || cleanStudentName.length > 120) {
+      return res.status(400).json({
+        success: false,
+        error: 'Validation Error',
+        message: 'Please provide a valid full name (at least 2 characters).',
+      });
+    }
+
+    // Allow 10-15 digits with optional leading +
+    if (!/^\+?[0-9]{10,15}$/.test(cleanPhone)) {
+      return res.status(400).json({
+        success: false,
+        error: 'Validation Error',
+        message: 'Please provide a valid 10 to 15 digit contact phone number.',
+      });
+    }
+
+    if (cleanEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      return res.status(400).json({
+        success: false,
+        error: 'Validation Error',
+        message: 'Please provide a valid email address.',
+      });
+    }
+
     let count = await prisma.admissionInquiry.count();
     let nextCount = count + 1;
     let inquiryNo = `SDJM-INQ-${new Date().getFullYear()}-${nextCount.toString().padStart(3, '0')}`;
@@ -31,20 +81,35 @@ const createInquiry = async (req, res, next) => {
     const inquiry = await prisma.admissionInquiry.create({
       data: {
         inquiryNo,
-        studentName,
-        parentName,
-        phone,
-        email,
-        targetStandardId,
-        notes,
+        studentName: cleanStudentName,
+        parentName: cleanParentName,
+        phone: cleanPhone,
+        email: cleanEmail,
+        targetStandardId: targetStandardId || null,
+        notes: cleanNotes,
         status: 'NEW',
       },
     });
 
-    if (phone) {
-      await sendSMS(phone, `DJMHS High School Admissions: Thank you for inquiring at our institution. Our admissions officer will connect with you soon. Reference No: ${inquiryNo}`);
+    if (cleanPhone) {
+      try {
+        await sendSMS(
+          cleanPhone,
+          `DJMHS High School Admissions: Thank you for inquiring at our institution. Our admissions officer will connect with you soon. Reference No: ${inquiryNo}`
+        );
+      } catch (smsErr) {
+        console.warn('[CRM Inquiry] Non-blocking SMS notice:', smsErr.message);
+      }
     }
-    res.status(201).json({ success: true, message: 'Admission inquiry lead generated successfully.', data: inquiry });
+    res.status(201).json({
+      success: true,
+      message: 'Admission inquiry lead generated successfully.',
+      data: {
+        id: inquiry.id,
+        inquiryNo: inquiry.inquiryNo,
+        status: inquiry.status,
+      },
+    });
   } catch (err) {
     next(err);
   }

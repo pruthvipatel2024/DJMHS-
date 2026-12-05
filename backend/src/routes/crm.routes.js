@@ -3,13 +3,16 @@ const router = express.Router();
 const crmController = require('../controllers/crm.controller');
 const { authenticate } = require('../middleware/auth.middleware');
 const { authorizeRoles } = require('../middleware/rbac.middleware');
+const { inquiryLimiter } = require('../middleware/rateLimiter');
+
+// Public & Authenticated Admission Inquiry Submission (with rate-limiting spam protection)
+router.post('/inquiries', inquiryLimiter, crmController.createInquiry);
 
 router.use(authenticate);
 
-// Admission Inquiry routes
+// Protected Admission Inquiry management routes
 router.get('/inquiries', authorizeRoles('ADMIN', 'TEACHER'), crmController.getInquiries);
 router.get('/inquiries/export', authorizeRoles('ADMIN', 'TEACHER'), crmController.exportInquiriesToExcel);
-router.post('/inquiries', authorizeRoles('ADMIN', 'TEACHER'), crmController.createInquiry);
 router.post('/inquiries/:id/convert', authorizeRoles('ADMIN'), crmController.convertInquiryToStudent);
 
 // Complaint Helpdesk routes

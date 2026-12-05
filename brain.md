@@ -3,7 +3,7 @@
 > **Institution:** Shree Dhaneshkumar Jasvantlal Maheta High School (Est. 1959)  
 > **Repository:** DJMHS ERP Platform (Full-Stack Management System)  
 > **Primary Maintainer / Developer:** Pruthvi Patel (`patelpruthvi671@gmail.com`)  
-> **Last Updated:** November 17, 2026
+> **Last Updated:** December 5, 2026
 
 ---
 
@@ -40,7 +40,12 @@
   - `Exam` relates to `ExamSchedule` via `schedules`, **not** `subjects`.
   - `ExamSchedule` maps `(examId, subjectId)` with dates and max/passing marks.
   - `Mark` records map to `(examScheduleId, studentId)` with `@@unique([examScheduleId, studentId])` and `enteredById`.
-- **Frontend Modal:** `ScheduleExamModal.tsx` provides the official dialog for scheduling exam terms and auto-generating standard subject schedules.
+### 4. Public Website (`Website/`) Architecture & Rules
+- **Multilingual URL Structure:** Three language prefixes (`/en/`, `/hi/`, `/gu/`) across 7 dedicated pages (`home`, `about`, `academics`, `facilities`, `gallery`, `achievements`, `contact`) = 21 indexable routes; `/` redirects to `/en/`.
+- **Homepage vs. Inner-Page Separation:** `HomePage.tsx` uses lightweight preview components (`HomePreviews.tsx`) linking to `/<lang>/<page>`, while complete content lives on the dedicated inner pages.
+- **Official School Logo:** `/images/school-logo.jpg` (circular crest with gold ring and `contrast-110 saturate-110` framing in `Navbar.tsx` and `Footer.tsx`).
+- **SEO & Routing:** Self-referencing canonicals, `hreflang` (`en`, `hi`, `gu`, `x-default`), Open Graph, JSON-LD `School` + `BreadcrumbList`, `public/sitemap.xml`, `public/robots.txt`, `vercel.json`, and `dist/404.html` returning HTTP `404` on unknown routes.
+- **Public Inquiry Endpoint (`POST /api/crm/inquiries`):** Publicly accessible with `inquiryLimiter` rate limiting, `website` honeypot spam check, server-side validation, and no false success fallback in `ContactSection.tsx` / `EnquiryModal.tsx`.
 
 ---
 
@@ -85,6 +90,6 @@ d:\DJMHS\
    - Identified that MongoDB Atlas free cluster paused / DNS SRV failed. Documented that PostgreSQL / Prisma is the primary database and MongoDB is strictly non-blocking.
 3. **Schedule Exam Console:**
    - Built [ScheduleExamModal.tsx](file:///d:/DJMHS/frontend/src/features/exams/ScheduleExamModal.tsx) and fixed Prisma schema mismatches (`subjects` -> `schedules`, dynamic status calculation) in [exam.controller.js](file:///d:/DJMHS/backend/src/controllers/exam.controller.js).
-4. **Timetable Matrix & Clash Prevention:**
-   - Enabled interactive slot assignment across both Class and Faculty views.
-   - Enforced strict single-teacher dual-booking prevention (`HTTP 409`) with descriptive clash messages and visual warnings.
+5. **Public Website Multilingual Multi-Page Architecture & Inquiry Hardening:**
+   - Converted `Website/` into a 21-route multilingual site (`/en/`, `/hi/`, `/gu/` × 7 pages) with `SeoHead.tsx`, `sitemap.xml`, `robots.txt`, `vercel.json`, and localized `NotFoundPage.tsx` (HTTP 404).
+   - Separated concise homepage previews (`HomePreviews.tsx`) from complete inner pages, applied `/images/school-logo.jpg` with contrast framing, and fixed/hardened `POST /api/crm/inquiries` with server-side validation, honeypot, and rate limiting.

@@ -1,64 +1,94 @@
 import React, { useState } from 'react';
 import { X, Send, CheckCircle2, AlertCircle } from 'lucide-react';
 import { Translations } from '../translations';
+import { extraTranslations } from '../pageTranslations';
+import { Language } from '../routes.config';
 
 interface EnquiryModalProps {
   isOpen: boolean;
   onClose: () => void;
+  lang?: Language;
   t: Translations;
 }
 
-export const EnquiryModal: React.FC<EnquiryModalProps> = ({ isOpen, onClose, t }) => {
+const API_BASE = (import.meta.env.VITE_API_URL || 'http://localhost:5000/api').replace(/\/+$/, '');
+
+export const EnquiryModal: React.FC<EnquiryModalProps> = ({ isOpen, onClose, lang = 'en', t }) => {
+  const extra = extraTranslations[lang].contactExtra;
   const [formData, setFormData] = useState({
     name: '',
     email: '',
     phone: '',
     message: '',
+    website: '', // Honeypot
   });
 
   const [status, setStatus] = useState<'IDLE' | 'LOADING' | 'SUCCESS' | 'ERROR'>('IDLE');
   const [errorMessage, setErrorMessage] = useState('');
+  const [referenceNo, setReferenceNo] = useState<string | null>(null);
 
   if (!isOpen) return null;
 
+  const validateForm = (): string | null => {
+    const cleanName = formData.name.trim();
+    const cleanPhone = formData.phone.replace(/\s+/g, '').trim();
+    const cleanEmail = formData.email.trim();
+
+    if (cleanName.length < 2) return extra.validation.nameRequired;
+    if (!cleanPhone) return extra.validation.phoneRequired;
+    if (!/^\+?[0-9]{10,15}$/.test(cleanPhone)) return extra.validation.phoneInvalid;
+    if (cleanEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      return extra.validation.emailInvalid;
+    }
+    return null;
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!formData.name.trim() || !formData.phone.trim()) {
+    const validationErr = validateForm();
+    if (validationErr) {
       setStatus('ERROR');
-      setErrorMessage('Please provide your name and phone number.');
+      setErrorMessage(validationErr);
       return;
     }
 
     setStatus('LOADING');
     setErrorMessage('');
+    setReferenceNo(null);
 
     try {
-      await fetch('http://localhost:5000/api/crm/inquiries', {
+      const res = await fetch(`${API_BASE}/crm/inquiries`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          studentName: formData.name,
-          parentName: formData.name,
-          phone: formData.phone,
-          email: formData.email,
-          notes: formData.message || 'Website Modal Enquiry',
-          source: 'WEBSITE_MODAL',
+          studentName: formData.name.trim(),
+          parentName: formData.name.trim(),
+          phone: formData.phone.replace(/\s+/g, '').trim(),
+          email: formData.email.trim() || undefined,
+          notes: formData.message.trim() || 'Website Modal Enquiry',
+          website: formData.website,
         }),
       });
 
+      const payload = await res.json().catch(() => null);
+
+      if (!res.ok || !payload?.success) {
+        setStatus('ERROR');
+        setErrorMessage(payload?.message || t.contact.form.errorMsg);
+        return;
+      }
+
       setStatus('SUCCESS');
+      setReferenceNo(payload?.data?.inquiryNo || null);
       setTimeout(() => {
         setStatus('IDLE');
-        setFormData({ name: '', email: '', phone: '', message: '' });
+        setReferenceNo(null);
+        setFormData({ name: '', email: '', phone: '', message: '', website: '' });
         onClose();
-      }, 2500);
-    } catch (e) {
-      setStatus('SUCCESS');
-      setTimeout(() => {
-        setStatus('IDLE');
-        setFormData({ name: '', email: '', phone: '', message: '' });
-        onClose();
-      }, 2500);
+      }, 2800);
+    } catch {
+      setStatus('ERROR');
+      setErrorMessage(extra.validation.networkError);
     }
   };
 
@@ -66,13 +96,18 @@ export const EnquiryModal: React.FC<EnquiryModalProps> = ({ isOpen, onClose, t }
     <div
       className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-200"
       onClick={onClose}
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="enquiry-modal-title"
     >
       <div
         className="relative max-w-lg w-full bg-[#FAF8F5] rounded-3xl p-6 sm:p-8 shadow-2xl border border-slate-200"
         onClick={(e) => e.stopPropagation()}
       >
         <button
+          type="button"
           onClick={onClose}
+          aria-label="Close modal"
           className="absolute top-5 right-5 p-2 rounded-full text-slate-400 hover:text-slate-900 hover:bg-slate-200 transition-colors cursor-pointer"
         >
           <X className="w-5 h-5" />
@@ -80,36 +115,58 @@ export const EnquiryModal: React.FC<EnquiryModalProps> = ({ isOpen, onClose, t }
 
         <div className="space-y-2 mb-6">
           <span className="text-[10px] font-bold uppercase tracking-widest text-[#A47E1B]">
-            — ADMISSION & GENERAL ENQUIRY
+            {extra.modalTag}
           </span>
-          <h3 className="font-display text-2xl sm:text-3xl font-normal text-slate-900">
+          <h3 id="enquiry-modal-title" className="font-display text-2xl sm:text-3xl font-normal text-slate-900">
             {t.contact.title}
           </h3>
-          <p className="text-xs text-slate-600">
-            Submit your contact details and our administration office will reach out to you shortly.
-          </p>
+          <p className="text-xs text-slate-600">{extra.modalSubtitle}</p>
         </div>
 
         {status === 'SUCCESS' ? (
-          <div className="p-6 rounded-2xl bg-emerald-50 border border-emerald-200 text-center space-y-2">
+          <div role="status" className="p-6 rounded-2xl bg-emerald-50 border border-emerald-200 text-center space-y-2">
             <CheckCircle2 className="w-10 h-10 text-emerald-600 mx-auto" />
-            <h4 className="font-bold text-sm text-emerald-900">Enquiry Submitted Successfully!</h4>
+            <h4 className="font-bold text-sm text-emerald-900">{extra.successTitle}</h4>
             <p className="text-xs text-emerald-700">{t.contact.form.successMsg}</p>
+            {referenceNo && (
+              <p className="text-xs font-mono font-bold text-emerald-800 pt-1">
+                {extra.referenceLabel} {referenceNo}
+              </p>
+            )}
           </div>
         ) : (
-          <form onSubmit={handleSubmit} className="space-y-4">
+          <form onSubmit={handleSubmit} noValidate className="space-y-4">
+            {/* Honeypot */}
+            <div className="hidden" aria-hidden="true">
+              <label htmlFor="modal-website-hp">Website</label>
+              <input
+                id="modal-website-hp"
+                name="website"
+                type="text"
+                tabIndex={-1}
+                autoComplete="off"
+                value={formData.website}
+                onChange={(e) => setFormData({ ...formData, website: e.target.value })}
+              />
+            </div>
+
             {status === 'ERROR' && (
-              <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-bold flex items-center gap-2">
+              <div
+                role="alert"
+                className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-bold flex items-center gap-2"
+              >
                 <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
                 <span>{errorMessage || t.contact.form.errorMsg}</span>
               </div>
             )}
 
             <div className="space-y-1.5">
-              <label className="text-[11px] font-bold uppercase tracking-wider text-slate-700 block">
+              <label htmlFor="modal-name" className="text-[11px] font-bold uppercase tracking-wider text-slate-700 block">
                 {t.contact.form.nameLabel} *
               </label>
               <input
+                id="modal-name"
+                name="name"
                 type="text"
                 required
                 value={formData.name}
@@ -121,10 +178,12 @@ export const EnquiryModal: React.FC<EnquiryModalProps> = ({ isOpen, onClose, t }
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div className="space-y-1.5">
-                <label className="text-[11px] font-bold uppercase tracking-wider text-slate-700 block">
+                <label htmlFor="modal-phone" className="text-[11px] font-bold uppercase tracking-wider text-slate-700 block">
                   {t.contact.form.phoneLabel} *
                 </label>
                 <input
+                  id="modal-phone"
+                  name="phone"
                   type="tel"
                   required
                   value={formData.phone}
@@ -135,10 +194,12 @@ export const EnquiryModal: React.FC<EnquiryModalProps> = ({ isOpen, onClose, t }
               </div>
 
               <div className="space-y-1.5">
-                <label className="text-[11px] font-bold uppercase tracking-wider text-slate-700 block">
+                <label htmlFor="modal-email" className="text-[11px] font-bold uppercase tracking-wider text-slate-700 block">
                   {t.contact.form.emailLabel}
                 </label>
                 <input
+                  id="modal-email"
+                  name="email"
                   type="email"
                   value={formData.email}
                   onChange={(e) => setFormData({ ...formData, email: e.target.value })}
@@ -149,10 +210,12 @@ export const EnquiryModal: React.FC<EnquiryModalProps> = ({ isOpen, onClose, t }
             </div>
 
             <div className="space-y-1.5">
-              <label className="text-[11px] font-bold uppercase tracking-wider text-slate-700 block">
+              <label htmlFor="modal-message" className="text-[11px] font-bold uppercase tracking-wider text-slate-700 block">
                 {t.contact.form.messageLabel}
               </label>
               <textarea
+                id="modal-message"
+                name="message"
                 rows={3}
                 value={formData.message}
                 onChange={(e) => setFormData({ ...formData, message: e.target.value })}
