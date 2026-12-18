@@ -7,13 +7,26 @@ const getNotifications = async (req, res, next) => {
   try {
     const userId = req.user.id;
 
-    const notifications = await prisma.notification.findMany({
-      where: { recipientId: userId },
-      orderBy: { createdAt: 'desc' },
-      take: 30,
-    });
-
-    const unreadCount = notifications.filter((n) => !n.isRead).length;
+    const [notifications, unreadCount] = await Promise.all([
+      prisma.notification.findMany({
+        where: { recipientId: userId },
+        select: {
+          id: true,
+          recipientId: true,
+          title: true,
+          message: true,
+          channel: true,
+          isRead: true,
+          sentAt: true,
+          createdAt: true,
+        },
+        orderBy: { createdAt: 'desc' },
+        take: 30,
+      }),
+      prisma.notification.count({
+        where: { recipientId: userId, isRead: false },
+      }),
+    ]);
 
     res.status(200).json({
       success: true,

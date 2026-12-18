@@ -45,8 +45,8 @@ export interface FeePayment {
 }
 
 export const FeeService = {
-  getInstallments: async (params?: FeeInstallmentParams): Promise<FeeInstallment[]> => {
-    const res = await api.get('/fees/installments', { params });
+  getInstallments: async (params?: FeeInstallmentParams, signal?: AbortSignal): Promise<FeeInstallment[]> => {
+    const res = await api.get('/fees/installments', { params, signal });
     return res.data.data || [];
   },
 

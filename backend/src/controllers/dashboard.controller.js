@@ -16,6 +16,7 @@ const getAdminDashboardKPIs = async (req, res, next) => {
   try {
     const now = Date.now();
     if (dashboardCache.admin.data && now < dashboardCache.admin.expiresAt) {
+      res.setHeader('X-Cache', 'HIT');
       return res.status(200).json({
         success: true,
         data: dashboardCache.admin.data,
@@ -63,6 +64,18 @@ const getAdminDashboardKPIs = async (req, res, next) => {
         where: { deletedAt: null },
         take: 5,
         orderBy: { createdAt: 'desc' },
+        select: {
+          id: true,
+          titleEn: true,
+          titleGu: true,
+          titleHi: true,
+          contentEn: true,
+          contentGu: true,
+          contentHi: true,
+          priority: true,
+          targetRole: true,
+          createdAt: true,
+        },
       }),
       prisma.feePayment.findMany({
         take: 100,
@@ -72,7 +85,11 @@ const getAdminDashboardKPIs = async (req, res, next) => {
       prisma.studentAttendance.findMany({
         take: 12,
         orderBy: { updatedAt: 'desc' },
-        include: {
+        select: {
+          id: true,
+          status: true,
+          date: true,
+          updatedAt: true,
           student: {
             select: {
               id: true,
@@ -81,7 +98,12 @@ const getAdminDashboardKPIs = async (req, res, next) => {
               grNumber: true,
               rollNumber: true,
               photoUrl: true,
-              division: { include: { standard: true } },
+              division: {
+                select: {
+                  name: true,
+                  standard: { select: { name: true } },
+                },
+              },
             },
           },
         },
@@ -135,6 +157,7 @@ const getAdminDashboardKPIs = async (req, res, next) => {
       data: resultData,
       expiresAt: now + CACHE_TTL_MS,
     };
+    res.setHeader('X-Cache', 'MISS');
 
     res.status(200).json({
       success: true,

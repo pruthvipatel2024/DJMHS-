@@ -55,4 +55,7 @@ api.interceptors.response.use(
   }
 );
 
+export const isAbortError = (err: any): boolean =>
+  Boolean(err && (err.name === 'CanceledError' || err.name === 'AbortError' || err.code === 'ERR_CANCELED'));
+
 export default api;

@@ -1,6 +1,12 @@
 const prisma = require('../config/db');
 const { exportMultiSheetExcel } = require('../services/excel.service');
 const { clearDashboardCache } = require('./dashboard.controller');
+const { getCache, setCache, invalidatePrefix } = require('../utils/cache');
+
+const invalidateAllCaches = () => {
+  if (typeof clearDashboardCache === 'function') clearDashboardCache();
+  invalidatePrefix('settings:');
+};
 
 // Default initial GSEB subjects to seed if standard subjects are empty
 const defaultGSEBSubjects = {
@@ -44,113 +50,150 @@ const defaultGSEBSubjects = {
 
 const getSettings = async (req, res, next) => {
   try {
-    const settings = await prisma.setting.findMany();
-    const academicYears = await prisma.academicYear.findMany({
-      where: { deletedAt: null },
-      orderBy: { name: 'desc' },
-    });
-    const departments = await prisma.department.findMany({
-      where: { deletedAt: null },
-      include: { _count: { select: { staffMembers: true } } },
-      orderBy: { name: 'asc' },
-    });
+    const cached = getCache('settings:master');
+    if (cached) {
+      res.setHeader('X-Cache', 'HIT');
+      return res.status(200).json({ success: true, data: cached });
+    }
 
-    // Auto-seed standard subjects if empty
-    const standardsCount = await prisma.standard.count({ where: { deletedAt: null } });
-    if (standardsCount > 0) {
-      const allStandards = await prisma.standard.findMany({
+    const standardSelect = {
+      id: true,
+      name: true,
+      level: true,
+      capacity: true,
+      divisions: {
         where: { deletedAt: null },
-        include: { subjects: { where: { deletedAt: null } } },
-      });
-      for (const std of allStandards) {
-        if (std.subjects.length === 0 && defaultGSEBSubjects[std.level]) {
-          const list = defaultGSEBSubjects[std.level];
-          for (const s of list) {
-            await prisma.subject
-              .create({
-                data: {
-                  standardId: std.id,
-                  name: s.name,
-                  code: s.code,
-                  isOptional: s.isOptional,
-                },
-              })
-              .catch(() => {});
-          }
+        select: {
+          id: true,
+          standardId: true,
+          name: true,
+          roomNumber: true,
+          capacity: true,
+          classTeachers: {
+            select: {
+              id: true,
+              staffId: true,
+              divisionId: true,
+              isCoTeacher: true,
+              staff: { select: { id: true, empId: true, firstName: true, lastName: true } },
+            },
+          },
+          subjectMappings: {
+            select: {
+              id: true,
+              staffId: true,
+              subjectId: true,
+              divisionId: true,
+              staff: { select: { id: true, empId: true, firstName: true, lastName: true } },
+              subject: { select: { id: true, name: true, code: true, isOptional: true } },
+            },
+          },
+          _count: {
+            select: {
+              students: { where: { status: 'ACTIVE', deletedAt: null } },
+              classTeachers: true,
+              subjectMappings: true,
+            },
+          },
+        },
+        orderBy: { name: 'asc' },
+      },
+      subjects: {
+        where: { deletedAt: null },
+        select: {
+          id: true,
+          standardId: true,
+          name: true,
+          code: true,
+          isOptional: true,
+          teacherMappings: {
+            select: {
+              id: true,
+              staffId: true,
+              subjectId: true,
+              divisionId: true,
+              staff: { select: { id: true, empId: true, firstName: true, lastName: true } },
+              division: { select: { id: true, name: true } },
+            },
+          },
+        },
+        orderBy: { code: 'asc' },
+      },
+    };
+
+    const [settings, academicYears, departments, standards] = await Promise.all([
+      prisma.setting.findMany({
+        select: { key: true, value: true, category: true },
+      }),
+      prisma.academicYear.findMany({
+        where: { deletedAt: null },
+        select: { id: true, name: true, isCurrent: true, startDate: true, endDate: true },
+        orderBy: { name: 'desc' },
+      }),
+      prisma.department.findMany({
+        where: { deletedAt: null },
+        select: {
+          id: true,
+          name: true,
+          description: true,
+          _count: { select: { staffMembers: { where: { deletedAt: null } } } },
+        },
+        orderBy: { name: 'asc' },
+      }),
+      prisma.standard.findMany({
+        where: { deletedAt: null },
+        select: standardSelect,
+        orderBy: { level: 'asc' },
+      }),
+    ]);
+
+    // Auto-seed standard subjects in batch ONLY if any standard has 0 subjects
+    const seedRows = [];
+    for (const std of standards) {
+      if (std.subjects.length === 0 && defaultGSEBSubjects[std.level]) {
+        for (const s of defaultGSEBSubjects[std.level]) {
+          seedRows.push({
+            standardId: std.id,
+            name: s.name,
+            code: s.code,
+            isOptional: s.isOptional,
+          });
         }
       }
     }
 
-    const standards = await prisma.standard.findMany({
-      where: { deletedAt: null },
-      include: {
-        divisions: {
-          where: { deletedAt: null },
-          include: {
-            students: {
-              where: { status: 'ACTIVE', deletedAt: null },
-              select: { id: true, grNumber: true, firstName: true, lastName: true },
-            },
-            classTeachers: {
-              include: {
-                staff: { select: { id: true, empId: true, firstName: true, lastName: true } },
-              },
-            },
-            subjectMappings: {
-              include: {
-                staff: { select: { id: true, empId: true, firstName: true, lastName: true } },
-                subject: true,
-              },
-            },
-            _count: {
-              select: {
-                students: true,
-                classTeachers: true,
-                subjectMappings: true,
-              },
-            },
-          },
-          orderBy: { name: 'asc' },
-        },
-        subjects: {
-          where: { deletedAt: null },
-          include: {
-            teacherMappings: {
-              include: {
-                staff: { select: { id: true, empId: true, firstName: true, lastName: true } },
-                division: true,
-              },
-            },
-          },
-          orderBy: { code: 'asc' },
-        },
-      },
-      orderBy: { level: 'asc' },
-    });
+    let finalStandards = standards;
+    if (seedRows.length > 0) {
+      await prisma.subject.createMany({ data: seedRows, skipDuplicates: true });
+      finalStandards = await prisma.standard.findMany({
+        where: { deletedAt: null },
+        select: standardSelect,
+        orderBy: { level: 'asc' },
+      });
+    }
 
-    const allSubjects = await prisma.subject.findMany({
-      where: { deletedAt: null },
-      include: {
-        standard: true,
-        teacherMappings: {
-          include: {
-            staff: { select: { id: true, empId: true, firstName: true, lastName: true } },
-            division: true,
-          },
-        },
-      },
-      orderBy: [{ standard: { level: 'asc' } }, { code: 'asc' }],
-    });
+    // Derive flat subjects list from finalStandards instead of running a duplicate DB query
+    const allSubjects = finalStandards.flatMap((std) =>
+      std.subjects.map((sub) => ({
+        ...sub,
+        standard: { id: std.id, name: std.name, level: std.level },
+      }))
+    );
+
+    const payload = {
+      settings,
+      academicYears,
+      departments,
+      standards: finalStandards,
+      subjects: allSubjects,
+    };
+
+    setCache('settings:master', payload, 60 * 1000);
+    res.setHeader('X-Cache', 'MISS');
 
     res.status(200).json({
       success: true,
-      data: {
-        settings,
-        academicYears,
-        departments,
-        standards,
-        subjects: allSubjects,
-      },
+      data: payload,
     });
   } catch (err) {
     next(err);
@@ -159,10 +202,18 @@ const getSettings = async (req, res, next) => {
 
 const getSchoolProfile = async (req, res, next) => {
   try {
+    const cached = getCache('settings:school-profile');
+    if (cached) {
+      res.setHeader('X-Cache', 'HIT');
+      return res.status(200).json({ success: true, data: cached });
+    }
     const profile = await prisma.schoolProfile.findFirst();
+    const result = profile || {};
+    setCache('settings:school-profile', result, 60 * 1000);
+    res.setHeader('X-Cache', 'MISS');
     res.status(200).json({
       success: true,
-      data: profile || {},
+      data: result,
     });
   } catch (err) {
     next(err);
@@ -177,7 +228,7 @@ const updateSetting = async (req, res, next) => {
       update: { value },
       create: { key, value, category: 'GENERAL' },
     });
-    if (typeof clearDashboardCache === 'function') clearDashboardCache();
+    invalidateAllCaches();
     res.status(200).json({ success: true, message: 'Institutional parameter saved successfully.', data: updated });
   } catch (err) {
     next(err);
@@ -193,7 +244,7 @@ const createDepartment = async (req, res, next) => {
     const newDept = await prisma.department.create({
       data: { name: name.trim(), description: description?.trim() || null },
     });
-    if (typeof clearDashboardCache === 'function') clearDashboardCache();
+    invalidateAllCaches();
     res.status(201).json({ success: true, message: 'Department faculty wing established.', data: newDept });
   } catch (err) {
     next(err);
@@ -227,7 +278,7 @@ const createStandard = async (req, res, next) => {
       }
     }
 
-    if (typeof clearDashboardCache === 'function') clearDashboardCache();
+    invalidateAllCaches();
     res.status(201).json({ success: true, message: 'New standard tier established.', data: std });
   } catch (err) {
     next(err);
@@ -263,7 +314,7 @@ const createDivision = async (req, res, next) => {
       include: { standard: true },
     });
 
-    if (typeof clearDashboardCache === 'function') clearDashboardCache();
+    invalidateAllCaches();
     res.status(201).json({ success: true, message: `Division '${cleanName}' assigned successfully.`, data: div });
   } catch (err) {
     next(err);
@@ -281,7 +332,7 @@ const updateDepartment = async (req, res, next) => {
         ...(description !== undefined && { description: description ? description.trim() : null }),
       },
     });
-    if (typeof clearDashboardCache === 'function') clearDashboardCache();
+    invalidateAllCaches();
     res.status(200).json({ success: true, message: 'Department details updated.', data: updated });
   } catch (err) {
     next(err);
@@ -299,7 +350,7 @@ const deleteDepartment = async (req, res, next) => {
       });
     }
     await prisma.department.delete({ where: { id } });
-    if (typeof clearDashboardCache === 'function') clearDashboardCache();
+    invalidateAllCaches();
     res.status(200).json({ success: true, message: 'Department removed from database.' });
   } catch (err) {
     next(err);
@@ -327,7 +378,7 @@ const updateStandard = async (req, res, next) => {
       data,
     });
 
-    if (typeof clearDashboardCache === 'function') clearDashboardCache();
+    invalidateAllCaches();
     res.status(200).json({ success: true, message: 'Standard details updated.', data: updated });
   } catch (err) {
     next(err);
@@ -392,7 +443,7 @@ const deleteStandard = async (req, res, next) => {
       await tx.standard.delete({ where: { id } });
     });
 
-    if (typeof clearDashboardCache === 'function') clearDashboardCache();
+    invalidateAllCaches();
     res.status(200).json({ success: true, message: `Standard '${standard.name}' and all associated empty divisions/curriculums removed successfully.` });
   } catch (err) {
     next(err);
@@ -424,7 +475,7 @@ const updateDivision = async (req, res, next) => {
       include: { standard: true },
     });
 
-    if (typeof clearDashboardCache === 'function') clearDashboardCache();
+    invalidateAllCaches();
     res.status(200).json({ success: true, message: `Division '${updated.name}' updated successfully.`, data: updated });
   } catch (err) {
     next(err);
@@ -468,7 +519,7 @@ const deleteDivision = async (req, res, next) => {
       await tx.division.delete({ where: { id } });
     });
 
-    if (typeof clearDashboardCache === 'function') clearDashboardCache();
+    invalidateAllCaches();
     res.status(200).json({ success: true, message: `Division '${division.name}' removed successfully from database.` });
   } catch (err) {
     next(err);
@@ -536,7 +587,7 @@ const createSubject = async (req, res, next) => {
       include: { standard: true },
     });
 
-    if (typeof clearDashboardCache === 'function') clearDashboardCache();
+    invalidateAllCaches();
     res.status(201).json({ success: true, message: `Subject '${cleanName}' created successfully.`, data: subject });
   } catch (err) {
     next(err);
@@ -560,7 +611,7 @@ const updateSubject = async (req, res, next) => {
       include: { standard: true },
     });
 
-    if (typeof clearDashboardCache === 'function') clearDashboardCache();
+    invalidateAllCaches();
     res.status(200).json({ success: true, message: 'Subject details updated successfully.', data: updated });
   } catch (err) {
     next(err);
@@ -577,7 +628,7 @@ const deleteSubject = async (req, res, next) => {
       await tx.subject.delete({ where: { id } });
     });
 
-    if (typeof clearDashboardCache === 'function') clearDashboardCache();
+    invalidateAllCaches();
     res.status(200).json({ success: true, message: 'Subject and its allocations deleted from database.' });
   } catch (err) {
     next(err);
@@ -652,7 +703,7 @@ const assignStaffSubject = async (req, res, next) => {
       });
     });
 
-    if (typeof clearDashboardCache === 'function') clearDashboardCache();
+    invalidateAllCaches();
     res.status(200).json({ success: true, message: 'Teacher assigned to subject and class successfully.', data: mapping });
   } catch (err) {
     next(err);
@@ -700,7 +751,7 @@ const bulkSaveClassSubjectAssignments = async (req, res, next) => {
       return created;
     });
 
-    if (typeof clearDashboardCache === 'function') clearDashboardCache();
+    invalidateAllCaches();
     res.status(200).json({
       success: true,
       message: `Class subject teacher allocations saved successfully for ${division.standard.name} Division ${division.name} (${result.length} subject teachers assigned).`,
@@ -715,7 +766,7 @@ const deleteSubjectAllocation = async (req, res, next) => {
   try {
     const { id } = req.params;
     await prisma.staffSubjectMapping.delete({ where: { id } });
-    if (typeof clearDashboardCache === 'function') clearDashboardCache();
+    invalidateAllCaches();
     res.status(200).json({ success: true, message: 'Teacher allocation removed from this subject and class.' });
   } catch (err) {
     next(err);

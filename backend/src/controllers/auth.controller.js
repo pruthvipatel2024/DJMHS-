@@ -81,20 +81,20 @@ const login = async (req, res, next) => {
         updateData.lockUntil = new Date(Date.now() + 15 * 60 * 1000); // 15 minute lockout
       }
 
-      await prisma.user.update({ where: { id: user.id }, data: updateData });
-
-      // Record Failed Audit Log
-      await prisma.auditLog.create({
-        data: {
-          userId: user.id,
-          actorName: user.identifier,
-          action: 'LOGIN_FAILED',
-          entity: 'USER',
-          entityId: user.id,
-          reason: `Invalid password attempt (${newFailedCount}/5)`,
-          ipAddress: getClientIp(req),
-        },
-      });
+      await Promise.all([
+        prisma.user.update({ where: { id: user.id }, data: updateData }),
+        prisma.auditLog.create({
+          data: {
+            userId: user.id,
+            actorName: user.identifier,
+            action: 'LOGIN_FAILED',
+            entity: 'USER',
+            entityId: user.id,
+            reason: `Invalid password attempt (${newFailedCount}/5)`,
+            ipAddress: getClientIp(req),
+          },
+        }),
+      ]);
 
       return res.status(401).json({
         success: false,
@@ -105,24 +105,14 @@ const login = async (req, res, next) => {
       });
     }
 
-    // Reset failed login counts on successful authentication
-    await prisma.user.update({
-      where: { id: user.id },
-      data: { failedLoginAttempts: 0, isLocked: false, lockUntil: null },
-    });
-
     // Check concurrent sessions (Admin/Staff limit 3, Student/Parent limit 5 per PRD Chapter 1.6.4)
     const activeSessions = await prisma.session.findMany({
       where: { userId: user.id, expiresAt: { gt: new Date() } },
+      select: { id: true, createdAt: true },
       orderBy: { createdAt: 'asc' },
     });
 
     const maxSessions = ['ADMIN', 'TEACHER'].includes(user.role.name) ? 3 : 5;
-    if (activeSessions.length >= maxSessions) {
-      // Evict the oldest active device session to maintain concurrent threshold
-      const oldestSession = activeSessions[0];
-      await prisma.session.delete({ where: { id: oldestSession.id } });
-    }
 
     // Generate Tokens & Persist Session
     const payload = { sub: user.id, role: user.role.name, identifier: user.identifier };
@@ -131,29 +121,46 @@ const login = async (req, res, next) => {
 
     const expiresDurationMs = rememberMe ? (30 * 24 * 60 * 60 * 1000) : (7 * 24 * 60 * 60 * 1000);
     const expiresAt = new Date(Date.now() + expiresDurationMs);
+    const clientIp = getClientIp(req);
 
-    await prisma.session.create({
-      data: {
-        userId: user.id,
-        token: token,
-        refreshToken: refreshToken,
-        device: req.headers['user-agent'] || 'Web Browser Client',
-        ipAddress: getClientIp(req),
-        expiresAt: expiresAt,
-      },
-    });
+    const dbTasks = [
+      prisma.session.create({
+        data: {
+          userId: user.id,
+          token: token,
+          refreshToken: refreshToken,
+          device: req.headers['user-agent'] || 'Web Browser Client',
+          ipAddress: clientIp,
+          expiresAt: expiresAt,
+        },
+      }),
+      prisma.auditLog.create({
+        data: {
+          userId: user.id,
+          actorName: user.identifier,
+          action: 'LOGIN_SUCCESS',
+          entity: 'USER',
+          entityId: user.id,
+          ipAddress: clientIp,
+        },
+      }),
+    ];
 
-    // Record Success Audit Log
-    await prisma.auditLog.create({
-      data: {
-        userId: user.id,
-        actorName: user.identifier,
-        action: 'LOGIN_SUCCESS',
-        entity: 'USER',
-        entityId: user.id,
-        ipAddress: getClientIp(req),
-      },
-    });
+    if (user.failedLoginAttempts > 0 || user.isLocked || user.lockUntil !== null) {
+      dbTasks.push(
+        prisma.user.update({
+          where: { id: user.id },
+          data: { failedLoginAttempts: 0, isLocked: false, lockUntil: null },
+        })
+      );
+    }
+
+    if (activeSessions.length >= maxSessions) {
+      // Evict the oldest active device session to maintain concurrent threshold
+      dbTasks.push(prisma.session.delete({ where: { id: activeSessions[0].id } }));
+    }
+
+    await Promise.all(dbTasks);
 
     // Clean sensitive properties before sending payload
     const { passwordHash, resetOtp, resetOtpExpiry, ...safeUser } = user;

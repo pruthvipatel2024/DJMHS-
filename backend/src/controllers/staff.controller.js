@@ -5,7 +5,14 @@ const { getStaffOnboardingTemplate } = require('../services/emailTemplate.servic
 const { parseStaffBulkImport, exportToExcel } = require('../services/excel.service');
 const { uploadMediaAsset } = require('../services/cloudinary.service');
 const { clearDashboardCache } = require('./dashboard.controller');
+const { getCache, setCache, invalidatePrefix } = require('../utils/cache');
 const fs = require('fs');
+
+const invalidateStaffCaches = () => {
+  if (typeof clearDashboardCache === 'function') clearDashboardCache();
+  invalidatePrefix('staff:');
+  invalidatePrefix('settings:');
+};
 
 const mapDesignation = (desig) => {
   if (!desig) return 'TEACHER';
@@ -24,94 +31,170 @@ const mapDesignation = (desig) => {
  */
 const getAllStaff = async (req, res, next) => {
   try {
-    const { departmentId, search } = req.query;
+    const { departmentId, search, q, page, limit, reconcile } = req.query;
+    const cacheKey = `staff:list:${JSON.stringify({ departmentId: departmentId || 'all', search: search || q || '', page: page || '', limit: limit || '' })}`;
+    if (reconcile !== 'true') {
+      const cached = getCache(cacheKey);
+      if (cached) {
+        res.setHeader('X-Cache', 'HIT');
+        return res.status(200).json(cached);
+      }
+    }
+
     const where = { deletedAt: null };
+    const searchTerm = search || q;
 
     if (departmentId && departmentId !== 'all' && departmentId !== 'undefined' && departmentId.trim() !== '') {
       where.departmentId = departmentId;
     }
-    if (search) {
+    if (searchTerm) {
       where.OR = [
-        { firstName: { contains: search, mode: 'insensitive' } },
-        { lastName: { contains: search, mode: 'insensitive' } },
-        { empId: { contains: search, mode: 'insensitive' } },
-        { phone: { contains: search } },
+        { firstName: { contains: searchTerm, mode: 'insensitive' } },
+        { lastName: { contains: searchTerm, mode: 'insensitive' } },
+        { empId: { contains: searchTerm, mode: 'insensitive' } },
+        { phone: { contains: searchTerm } },
       ];
     }
 
-    // Auto-reconcile any unlinked TEACHER/ADMIN User records so 100% of database users appear
-    const teacherRoles = await prisma.role.findMany({ where: { name: { in: ['TEACHER', 'ADMIN'] } } });
-    const teacherRoleIds = teacherRoles.map(r => r.id);
-    const unlinkedUsers = await prisma.user.findMany({
-      where: {
-        roleId: { in: teacherRoleIds },
-        deletedAt: null,
-        staffProfile: null,
-      },
-    });
+    // Only run user->staff auto-reconciliation when explicitly requested
+    if (reconcile === 'true') {
+      const teacherRoles = await prisma.role.findMany({ where: { name: { in: ['TEACHER', 'ADMIN'] } } });
+      const teacherRoleIds = teacherRoles.map(r => r.id);
+      const unlinkedUsers = await prisma.user.findMany({
+        where: {
+          roleId: { in: teacherRoleIds },
+          deletedAt: null,
+          staffProfile: null,
+        },
+      });
 
-    if (unlinkedUsers.length > 0) {
-      let defaultDept = await prisma.department.findFirst();
-      if (!defaultDept) {
-        defaultDept = await prisma.department.create({
-          data: { name: 'Commerce & Accounts', description: 'Faculty Department' }
-        });
-      }
-
-      for (const u of unlinkedUsers) {
-        try {
-          const count = await prisma.staff.count();
-          const empId = `DJMHS-EMP-${(count + 1 + Math.floor(Math.random() * 100)).toString().padStart(4, '0')}`;
-          const cleanId = (u.email || u.identifier || 'faculty.member').split('@')[0];
-          const parts = cleanId.split('.');
-          const firstName = parts[0] ? (parts[0].charAt(0).toUpperCase() + parts[0].slice(1)) : 'Faculty';
-          const lastName = parts[1] ? (parts[1].charAt(0).toUpperCase() + parts[1].slice(1)) : 'Member';
-          const uniquePhone = u.phone || `98${Math.floor(10000000 + Math.random() * 90000000)}`;
-
-          await prisma.staff.create({
-            data: {
-              userId: u.id,
-              empId,
-              firstName,
-              lastName,
-              gender: 'Male',
-              dob: new Date('1990-01-01'),
-              designation: u.roleId === teacherRoles.find(r => r.name === 'ADMIN')?.id ? 'PRINCIPAL' : 'TEACHER',
-              joinDate: new Date(),
-              departmentId: defaultDept.id,
-              email: u.email || `${cleanId}.${Math.floor(100 + Math.random() * 900)}@sdjmt.edu.in`,
-              phone: uniquePhone,
-              address: 'Bhavnagar, Gujarat',
-            },
+      if (unlinkedUsers.length > 0) {
+        let defaultDept = await prisma.department.findFirst();
+        if (!defaultDept) {
+          defaultDept = await prisma.department.create({
+            data: { name: 'Commerce & Accounts', description: 'Faculty Department' }
           });
-        } catch (err) {
-          console.warn('[Staff Reconcile] Notice:', err.message);
+        }
+
+        for (const u of unlinkedUsers) {
+          try {
+            const count = await prisma.staff.count();
+            const empId = `DJMHS-EMP-${(count + 1 + Math.floor(Math.random() * 100)).toString().padStart(4, '0')}`;
+            const cleanId = (u.email || u.identifier || 'faculty.member').split('@')[0];
+            const parts = cleanId.split('.');
+            const firstName = parts[0] ? (parts[0].charAt(0).toUpperCase() + parts[0].slice(1)) : 'Faculty';
+            const lastName = parts[1] ? (parts[1].charAt(0).toUpperCase() + parts[1].slice(1)) : 'Member';
+            const uniquePhone = u.phone || `98${Math.floor(10000000 + Math.random() * 90000000)}`;
+
+            await prisma.staff.create({
+              data: {
+                userId: u.id,
+                empId,
+                firstName,
+                lastName,
+                gender: 'Male',
+                dob: new Date('1990-01-01'),
+                designation: u.roleId === teacherRoles.find(r => r.name === 'ADMIN')?.id ? 'PRINCIPAL' : 'TEACHER',
+                joinDate: new Date(),
+                departmentId: defaultDept.id,
+                email: u.email || `${cleanId}.${Math.floor(100 + Math.random() * 900)}@sdjmt.edu.in`,
+                phone: uniquePhone,
+                address: 'Bhavnagar, Gujarat',
+              },
+            });
+          } catch (err) {
+            console.warn('[Staff Reconcile] Notice:', err.message);
+          }
         }
       }
     }
 
-    const staffList = await prisma.staff.findMany({
-      where,
-      include: {
-        department: true,
-        user: { select: { isActive: true, email: true } },
-        classTeaching: {
-          include: {
-            division: { include: { standard: true } },
-            academicYear: true,
-          },
-        },
-        subjectTeaching: {
-          include: {
-            subject: { include: { standard: true } },
-            division: { include: { standard: true } },
+    const parsedLimit = limit ? Math.min(Math.max(parseInt(limit, 10) || 50, 1), 200) : undefined;
+    const parsedPage = page ? Math.max(parseInt(page, 10) || 1, 1) : 1;
+    const skip = parsedLimit ? (parsedPage - 1) * parsedLimit : undefined;
+
+    const staffSelect = {
+      id: true,
+      userId: true,
+      empId: true,
+      firstName: true,
+      lastName: true,
+      gender: true,
+      dob: true,
+      designation: true,
+      joinDate: true,
+      employmentType: true,
+      departmentId: true,
+      phone: true,
+      email: true,
+      address: true,
+      department: { select: { id: true, name: true } },
+      user: { select: { isActive: true, email: true } },
+      classTeaching: {
+        select: {
+          id: true,
+          divisionId: true,
+          division: {
+            select: {
+              id: true,
+              name: true,
+              standard: { select: { id: true, name: true } },
+            },
           },
         },
       },
-      orderBy: { empId: 'asc' },
-    });
+      subjectTeaching: {
+        select: {
+          id: true,
+          subjectId: true,
+          divisionId: true,
+          subject: {
+            select: {
+              id: true,
+              name: true,
+              code: true,
+              standard: { select: { id: true, name: true } },
+            },
+          },
+          division: {
+            select: {
+              id: true,
+              name: true,
+              standard: { select: { id: true, name: true } },
+            },
+          },
+        },
+      },
+    };
 
-    res.status(200).json({ success: true, data: staffList });
+    const [staffList, totalCount] = await Promise.all([
+      prisma.staff.findMany({
+        where,
+        select: staffSelect,
+        orderBy: { empId: 'asc' },
+        ...(parsedLimit ? { take: parsedLimit, skip } : {}),
+      }),
+      parsedLimit ? prisma.staff.count({ where }) : Promise.resolve(null),
+    ]);
+
+    const responsePayload = {
+      success: true,
+      data: staffList,
+      ...(parsedLimit ? {
+        pagination: {
+          page: parsedPage,
+          limit: parsedLimit,
+          total: totalCount,
+          totalPages: Math.ceil(totalCount / parsedLimit),
+        },
+      } : {}),
+    };
+
+    if (reconcile !== 'true') {
+      setCache(cacheKey, responsePayload, 30 * 1000);
+    }
+    res.setHeader('X-Cache', 'MISS');
+    res.status(200).json(responsePayload);
   } catch (err) {
     next(err);
   }
@@ -125,19 +208,39 @@ const getStaffById = async (req, res, next) => {
     const { id } = req.params;
     const staff = await prisma.staff.findUnique({
       where: { id },
-      include: {
-        department: true,
+      select: {
+        id: true,
+        userId: true,
+        empId: true,
+        firstName: true,
+        lastName: true,
+        gender: true,
+        dob: true,
+        designation: true,
+        joinDate: true,
+        employmentType: true,
+        departmentId: true,
+        phone: true,
+        email: true,
+        address: true,
+        photoUrl: true,
+        department: { select: { id: true, name: true } },
         user: { select: { id: true, identifier: true, isActive: true, email: true, phone: true } },
         classTeaching: {
-          include: {
-            division: { include: { standard: true } },
-            academicYear: true,
+          select: {
+            id: true,
+            divisionId: true,
+            division: { select: { id: true, name: true, standard: { select: { id: true, name: true } } } },
+            academicYear: { select: { id: true, name: true } },
           },
         },
         subjectTeaching: {
-          include: {
-            subject: { include: { standard: true } },
-            division: { include: { standard: true } },
+          select: {
+            id: true,
+            subjectId: true,
+            divisionId: true,
+            subject: { select: { id: true, name: true, code: true, standard: { select: { id: true, name: true } } } },
+            division: { select: { id: true, name: true, standard: { select: { id: true, name: true } } } },
           },
         },
       },
@@ -417,7 +520,7 @@ const createStaff = async (req, res, next) => {
       },
     });
 
-    if (typeof clearDashboardCache === 'function') clearDashboardCache();
+    invalidateStaffCaches();
 
     // Non-blocking notification dispatch with HTML email template
     if (cleanPhone) {
@@ -658,7 +761,7 @@ const updateStaff = async (req, res, next) => {
       },
     });
 
-    if (typeof clearDashboardCache === 'function') clearDashboardCache();
+    invalidateStaffCaches();
 
     res.status(200).json({ success: true, message: 'Staff personnel profile updated successfully.', data: updated });
   } catch (err) {
@@ -690,7 +793,7 @@ const deleteStaff = async (req, res, next) => {
       await tx.session.deleteMany({ where: { userId: staff.userId } });
     });
 
-    if (typeof clearDashboardCache === 'function') clearDashboardCache();
+    invalidateStaffCaches();
 
     res.status(200).json({ success: true, message: 'Staff member deactivated successfully and active logins terminated.' });
   } catch (err) {
@@ -753,7 +856,7 @@ const bulkImportStaff = async (req, res, next) => {
     // Clean up temporary uploaded spreadsheet file
     if (fs.existsSync(req.file.path)) fs.unlinkSync(req.file.path);
 
-    if (typeof clearDashboardCache === 'function') clearDashboardCache();
+    invalidateStaffCaches();
 
     res.status(200).json({
       success: true,

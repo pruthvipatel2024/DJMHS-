@@ -39,13 +39,13 @@ export interface Student {
 }
 
 export const StudentService = {
-  getStudents: async (params?: StudentQueryParams): Promise<Student[]> => {
-    const res = await api.get('/students', { params });
+  getStudents: async (params?: StudentQueryParams, signal?: AbortSignal): Promise<Student[]> => {
+    const res = await api.get('/students', { params, signal });
     return res.data.data || [];
   },
 
-  getStudentById: async (id: string): Promise<Student> => {
-    const res = await api.get(`/students/${id}`);
+  getStudentById: async (id: string, signal?: AbortSignal): Promise<Student> => {
+    const res = await api.get(`/students/${id}`, { signal });
     return res.data.data;
   },
 

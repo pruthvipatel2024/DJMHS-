@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { Plus, BookOpenCheck, Calendar, Award, FileText, ArrowRight } from 'lucide-react';
 import DataTable, { Column } from '../../components/DataTable/DataTable';
 import ExamService from '../../services/exam.service';
+import { isAbortError } from '../../services/api';
 import ReportCardModal from './ReportCardModal';
 import ScheduleExamModal from './ScheduleExamModal';
 import { useNavigate } from 'react-router-dom';
@@ -17,20 +18,24 @@ const ExamListPage: React.FC = () => {
   const [isScheduleModalOpen, setIsScheduleModalOpen] = useState(false);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
 
-  const fetchExams = async () => {
+  const fetchExams = async (signal?: AbortSignal) => {
     setLoading(true);
     try {
-      const data = await ExamService.getExams();
+      const data = await ExamService.getExams(undefined, signal);
+      if (signal?.aborted) return;
       setExams(data);
     } catch (e) {
+      if (isAbortError(e) || signal?.aborted) return;
       setExams([]);
     } finally {
-      setLoading(false);
+      if (!signal?.aborted) setLoading(false);
     }
   };
 
   useEffect(() => {
-    fetchExams();
+    const controller = new AbortController();
+    fetchExams(controller.signal);
+    return () => controller.abort();
   }, []);
 
   const columns: Column<any>[] = [

@@ -8,8 +8,8 @@ const { exportToExcel } = require('../services/excel.service');
  */
 const getFeeInstallments = async (req, res, next) => {
   try {
-    const { studentId, status, isDefaulters } = req.query;
-    const where = {};
+    const { studentId, status, isDefaulters, page, limit } = req.query;
+    const where = { deletedAt: null };
     if (studentId) where.studentId = studentId;
     if (status) where.status = status;
 
@@ -18,20 +18,62 @@ const getFeeInstallments = async (req, res, next) => {
       where.dueDate = { lt: new Date() };
     }
 
-    const installments = await prisma.feeInstallment.findMany({
-      where,
-      include: {
-        student: {
-          include: {
-            division: { include: { standard: true } },
-            parents: { include: { parent: true } },
+    const parsedLimit = limit ? Math.min(Math.max(parseInt(limit, 10) || 50, 1), 200) : undefined;
+    const parsedPage = page ? Math.max(parseInt(page, 10) || 1, 1) : 1;
+    const skip = parsedLimit ? (parsedPage - 1) * parsedLimit : undefined;
+
+    const [installments, totalCount] = await Promise.all([
+      prisma.feeInstallment.findMany({
+        where,
+        select: {
+          id: true,
+          studentId: true,
+          title: true,
+          amount: true,
+          dueDate: true,
+          status: true,
+          createdAt: true,
+          student: {
+            select: {
+              id: true,
+              grNumber: true,
+              rollNumber: true,
+              firstName: true,
+              lastName: true,
+              division: {
+                select: {
+                  id: true,
+                  name: true,
+                  standard: { select: { id: true, name: true } },
+                },
+              },
+              parents: {
+                select: {
+                  isPrimary: true,
+                  parent: { select: { id: true, fatherName: true, motherName: true, guardianName: true, phone: true } },
+                },
+              },
+            },
           },
         },
-      },
-      orderBy: { dueDate: 'asc' },
-    });
+        orderBy: { dueDate: 'asc' },
+        ...(parsedLimit ? { take: parsedLimit, skip } : {}),
+      }),
+      parsedLimit ? prisma.feeInstallment.count({ where }) : Promise.resolve(null),
+    ]);
 
-    res.status(200).json({ success: true, data: installments });
+    res.status(200).json({
+      success: true,
+      data: installments,
+      ...(parsedLimit ? {
+        pagination: {
+          page: parsedPage,
+          limit: parsedLimit,
+          total: totalCount,
+          totalPages: Math.ceil(totalCount / parsedLimit),
+        },
+      } : {}),
+    });
   } catch (err) {
     next(err);
   }

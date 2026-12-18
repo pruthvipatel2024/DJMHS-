@@ -26,8 +26,8 @@ export interface MarkEntryStudent {
 }
 
 export const ExamService = {
-  getExams: async (params?: { standardId?: string; isPublished?: boolean }): Promise<Exam[]> => {
-    const res = await api.get('/exams', { params });
+  getExams: async (params?: { standardId?: string; isPublished?: boolean }, signal?: AbortSignal): Promise<Exam[]> => {
+    const res = await api.get('/exams', { params, signal });
     return res.data.data || [];
   },
 

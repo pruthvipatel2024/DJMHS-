@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Coins, AlertTriangle, CheckCircle2, FileText, Send, DollarSign, CreditCard } from 'lucide-react';
 import DataTable, { Column } from '../../components/DataTable/DataTable';
-import api from '../../services/api';
+import api, { isAbortError } from '../../services/api';
 import FeeReceiptModal from './FeeReceiptModal';
 import LoadingSkeleton from '../../components/States/LoadingSkeleton';
 import { useTranslation } from 'react-i18next';
@@ -24,20 +24,24 @@ const FeeCollectionPage: React.FC = () => {
     StorageService.set('sdjm_fees_tab', activeTab);
   }, [activeTab]);
 
-  const fetchFees = async () => {
+  const fetchFees = async (signal?: AbortSignal) => {
     setLoading(true);
     try {
-      const data = await FeeService.getInstallments({ isDefaulters: activeTab === 'defaulters' });
+      const data = await FeeService.getInstallments({ isDefaulters: activeTab === 'defaulters' }, signal);
+      if (signal?.aborted) return;
       setInstallments(data);
     } catch (e) {
+      if (isAbortError(e) || signal?.aborted) return;
       setInstallments([]);
     } finally {
-      setLoading(false);
+      if (!signal?.aborted) setLoading(false);
     }
   };
 
   useEffect(() => {
-    fetchFees();
+    const controller = new AbortController();
+    fetchFees(controller.signal);
+    return () => controller.abort();
   }, [activeTab]);
 
   const handleCollect = async (item: any) => {

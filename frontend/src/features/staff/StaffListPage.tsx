@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Plus, Upload, FileSpreadsheet, Users, Filter, CheckCircle2 } from 'lucide-react';
 import DataTable, { Column } from '../../components/DataTable/DataTable';
-import api from '../../services/api';
+import api, { isAbortError } from '../../services/api';
 import StaffFormModal from './StaffFormModal';
 import StaffOcrImportModal from './StaffOcrImportModal';
 import ConfirmDialog from '../../components/States/ConfirmDialog';
@@ -23,20 +23,24 @@ const StaffListPage: React.FC = () => {
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
 
-  const fetchStaff = async () => {
+  const fetchStaff = async (signal?: AbortSignal) => {
     setLoading(true);
     try {
-      const data = await StaffService.getStaff({ departmentId: selectedDept || undefined });
+      const data = await StaffService.getStaff({ departmentId: selectedDept || undefined }, signal);
+      if (signal?.aborted) return;
       setStaffList(data);
     } catch (e) {
+      if (isAbortError(e) || signal?.aborted) return;
       setStaffList([]);
     } finally {
-      setLoading(false);
+      if (!signal?.aborted) setLoading(false);
     }
   };
 
   useEffect(() => {
-    fetchStaff();
+    const controller = new AbortController();
+    fetchStaff(controller.signal);
+    return () => controller.abort();
   }, [selectedDept]);
 
   const handleDelete = async () => {

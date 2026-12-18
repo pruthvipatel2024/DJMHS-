@@ -3,6 +3,7 @@ const cors = require("cors");
 const helmet = require("helmet");
 const morgan = require("morgan");
 const path = require("path");
+const zlib = require("zlib");
 const config = require("./config");
 const {
   errorHandler,
@@ -20,6 +21,40 @@ app.use(
     crossOriginResourcePolicy: { policy: "cross-origin" }, // Allows serving uploaded document thumbnails
   }),
 );
+
+// Lightweight Gzip Response Compression for JSON/text payloads (> 1 KB)
+app.use((req, res, next) => {
+  const acceptEncoding = req.headers["accept-encoding"] || "";
+  if (!acceptEncoding.includes("gzip") || req.method === "HEAD") {
+    return next();
+  }
+
+  const origJson = res.json.bind(res);
+  res.json = (body) => {
+    let jsonStr;
+    try {
+      jsonStr = JSON.stringify(body);
+    } catch {
+      return origJson(body);
+    }
+    if (typeof jsonStr !== "string" || Buffer.byteLength(jsonStr, "utf8") < 1024) {
+      return origJson(body);
+    }
+
+    zlib.gzip(jsonStr, (err, compressed) => {
+      if (err || res.headersSent) {
+        return origJson(body);
+      }
+      res.setHeader("Content-Encoding", "gzip");
+      res.setHeader("Vary", "Accept-Encoding");
+      res.setHeader("Content-Type", "application/json; charset=utf-8");
+      res.removeHeader("Content-Length");
+      return res.send(compressed);
+    });
+    return res;
+  };
+  next();
+});
 
 // Cross Origin Resource Sharing for local Vite development & production Vercel origins
 app.use(cors({
@@ -39,7 +74,7 @@ app.use(cors({
 app.use(express.json({ limit: "10mb" }));
 app.use(express.urlencoded({ extended: true, limit: "10mb" }));
 if (config.env === "development") {
-  app.use(morgan("dev"));
+  app.use(morgan("dev", { skip: (req, res) => res.statusCode === 304 }));
 }
 
 // Serve uploaded public documents and user avatars

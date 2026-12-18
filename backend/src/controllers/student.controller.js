@@ -4,15 +4,33 @@ const { sendEmail, sendSMS } = require('../services/communication.service');
 const { getStudentAdmissionTemplate } = require('../services/emailTemplate.service');
 const { parseStudentBulkImport, exportToExcel } = require('../services/excel.service');
 const { uploadMediaAsset } = require('../services/cloudinary.service');
+const { clearDashboardCache } = require('./dashboard.controller');
+const { getCache, setCache, invalidatePrefix } = require('../utils/cache');
 const fs = require('fs');
+
+const invalidateStudentCaches = () => {
+  if (typeof clearDashboardCache === 'function') clearDashboardCache();
+  invalidatePrefix('students:');
+  invalidatePrefix('settings:');
+};
 
 /**
  * Get all active students with division, standard, and parent connections
  */
 const getAllStudents = async (req, res, next) => {
   try {
-    const { divisionId, standardId, search } = req.query;
+    const { divisionId, standardId, search, q, page, limit, reconcile } = req.query;
+    const cacheKey = `students:list:${JSON.stringify({ divisionId: divisionId || 'all', standardId: standardId || 'all', search: search || q || '', page: page || '', limit: limit || '' })}`;
+    if (reconcile !== 'true') {
+      const cached = getCache(cacheKey);
+      if (cached) {
+        res.setHeader('X-Cache', 'HIT');
+        return res.status(200).json(cached);
+      }
+    }
+
     const where = { status: 'ACTIVE', deletedAt: null };
+    const searchTerm = search || q;
 
     if (divisionId && divisionId !== 'all' && divisionId !== 'undefined' && divisionId.trim() !== '') {
       where.divisionId = divisionId;
@@ -21,65 +39,129 @@ const getAllStudents = async (req, res, next) => {
       where.division = { ...(where.division || {}), standardId: standardId };
     }
 
-    if (search) {
+    if (searchTerm) {
       where.OR = [
-        { firstName: { contains: search, mode: 'insensitive' } },
-        { lastName: { contains: search, mode: 'insensitive' } },
-        { grNumber: { contains: search, mode: 'insensitive' } },
-        { rollNumber: { contains: search } },
+        { firstName: { contains: searchTerm, mode: 'insensitive' } },
+        { lastName: { contains: searchTerm, mode: 'insensitive' } },
+        { grNumber: { contains: searchTerm, mode: 'insensitive' } },
+        { rollNumber: { contains: searchTerm } },
       ];
     }
 
-    // Auto-reconcile any unlinked STUDENT User records so 100% of student users appear
-    const studentRole = await prisma.role.findUnique({ where: { name: 'STUDENT' } });
-    if (studentRole) {
-      const unlinkedStudentUsers = await prisma.user.findMany({
-        where: {
-          roleId: studentRole.id,
-          deletedAt: null,
-          studentProfile: null,
-        },
-      });
+    // Only run user->student auto-reconciliation when explicitly requested
+    if (reconcile === 'true') {
+      const studentRole = await prisma.role.findUnique({ where: { name: 'STUDENT' } });
+      if (studentRole) {
+        const unlinkedStudentUsers = await prisma.user.findMany({
+          where: {
+            roleId: studentRole.id,
+            deletedAt: null,
+            studentProfile: null,
+          },
+        });
 
-      if (unlinkedStudentUsers.length > 0) {
-        let defaultDiv = await prisma.division.findFirst();
-        if (defaultDiv) {
-          for (const u of unlinkedStudentUsers) {
-            const count = await prisma.student.count();
-            const grNumber = `DJMHS-GR-${(count + 1).toString().padStart(6, '0')}`;
-            const cleanId = (u.email || u.identifier || 'enrolled.student').split('@')[0];
-            const parts = cleanId.split('.');
-            const firstName = parts[0] ? (parts[0].charAt(0).toUpperCase() + parts[0].slice(1)) : 'Enrolled';
-            const lastName = parts[1] ? (parts[1].charAt(0).toUpperCase() + parts[1].slice(1)) : 'Student';
+        if (unlinkedStudentUsers.length > 0) {
+          let defaultDiv = await prisma.division.findFirst();
+          if (defaultDiv) {
+            for (const u of unlinkedStudentUsers) {
+              const count = await prisma.student.count();
+              const grNumber = `DJMHS-GR-${(count + 1).toString().padStart(6, '0')}`;
+              const cleanId = (u.email || u.identifier || 'enrolled.student').split('@')[0];
+              const parts = cleanId.split('.');
+              const firstName = parts[0] ? (parts[0].charAt(0).toUpperCase() + parts[0].slice(1)) : 'Enrolled';
+              const lastName = parts[1] ? (parts[1].charAt(0).toUpperCase() + parts[1].slice(1)) : 'Student';
 
-            await prisma.student.create({
-              data: {
-                userId: u.id,
-                grNumber,
-                rollNumber: String(count + 1),
-                firstName,
-                lastName,
-                gender: 'Male',
-                dob: new Date('2010-01-01'),
-                divisionId: defaultDiv.id,
-              },
-            }).catch(() => {});
+              await prisma.student.create({
+                data: {
+                  userId: u.id,
+                  grNumber,
+                  rollNumber: String(count + 1),
+                  firstName,
+                  lastName,
+                  gender: 'Male',
+                  dob: new Date('2010-01-01'),
+                  divisionId: defaultDiv.id,
+                },
+              }).catch(() => {});
+            }
           }
         }
       }
     }
 
-    const students = await prisma.student.findMany({
-      where,
-      include: {
-        division: { include: { standard: true } },
-        parents: { include: { parent: { include: { user: { select: { phone: true, email: true } } } } } },
-        user: { select: { isActive: true, email: true } },
-      },
-      orderBy: [{ division: { name: 'asc' } }, { rollNumber: 'asc' }],
-    });
+    const parsedLimit = limit ? Math.min(Math.max(parseInt(limit, 10) || 50, 1), 200) : undefined;
+    const parsedPage = page ? Math.max(parseInt(page, 10) || 1, 1) : 1;
+    const skip = parsedLimit ? (parsedPage - 1) * parsedLimit : undefined;
 
-    res.status(200).json({ success: true, data: students });
+    const studentSelect = {
+      id: true,
+      userId: true,
+      grNumber: true,
+      rollNumber: true,
+      firstName: true,
+      lastName: true,
+      gender: true,
+      dob: true,
+      bloodGroup: true,
+      admissionDate: true,
+      status: true,
+      photoUrl: true,
+      divisionId: true,
+      division: {
+        select: {
+          id: true,
+          name: true,
+          standardId: true,
+          standard: { select: { id: true, name: true, level: true } },
+        },
+      },
+      parents: {
+        select: {
+          isPrimary: true,
+          parent: {
+            select: {
+              id: true,
+              fatherName: true,
+              motherName: true,
+              guardianName: true,
+              phone: true,
+              email: true,
+              user: { select: { phone: true, email: true } },
+            },
+          },
+        },
+      },
+      user: { select: { isActive: true, email: true } },
+    };
+
+    const [students, totalCount] = await Promise.all([
+      prisma.student.findMany({
+        where,
+        select: studentSelect,
+        orderBy: [{ division: { name: 'asc' } }, { rollNumber: 'asc' }],
+        ...(parsedLimit ? { take: parsedLimit, skip } : {}),
+      }),
+      parsedLimit ? prisma.student.count({ where }) : Promise.resolve(null),
+    ]);
+
+    const responsePayload = {
+      success: true,
+      data: students,
+      ...(parsedLimit ? {
+        pagination: {
+          page: parsedPage,
+          limit: parsedLimit,
+          total: totalCount,
+          totalPages: Math.ceil(totalCount / parsedLimit),
+        },
+      } : {}),
+    };
+
+    if (reconcile !== 'true') {
+      setCache(cacheKey, responsePayload, 30 * 1000);
+    }
+    res.setHeader('X-Cache', 'MISS');
+    res.status(200).json(responsePayload);
   } catch (err) {
     next(err);
   }
@@ -331,6 +413,7 @@ const createStudent = async (req, res, next) => {
       ).catch((e) => console.error('Admission Email Error:', e.message));
     }
 
+    invalidateStudentCaches();
     res.status(201).json({
       success: true,
       message: `Student enrolled successfully! GR Number: ${grNumber}. Linked to guardian profile.`,
@@ -554,6 +637,7 @@ const updateStudent = async (req, res, next) => {
       });
     });
 
+    invalidateStudentCaches();
     res.status(200).json({ success: true, message: 'Student record updated successfully.', data: updated });
   } catch (err) {
     next(err);
@@ -581,6 +665,7 @@ const deleteStudent = async (req, res, next) => {
       await tx.session.deleteMany({ where: { userId: student.userId } });
     });
 
+    invalidateStudentCaches();
     res.status(200).json({ success: true, message: 'Student withdrawn from institutional roster and active login sessions revoked.' });
   } catch (err) {
     next(err);
@@ -740,6 +825,7 @@ const promoteStudents = async (req, res, next) => {
       }).catch(() => {});
     }
 
+    invalidateStudentCaches();
     res.status(200).json({
       success: true,
       message: isGraduation
@@ -888,6 +974,7 @@ const confirmStudentImport = async (req, res, next) => {
       }
     });
 
+    invalidateStudentCaches();
     res.status(200).json({
       success: true,
       message: `Bulk import completed! ${importedCount} students successfully onboarded to PostgreSQL General Register.`,

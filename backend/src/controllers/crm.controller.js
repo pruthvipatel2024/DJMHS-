@@ -1,16 +1,52 @@
 const prisma = require('../config/db');
 const { sendSMS } = require('../services/communication.service');
 const { exportToExcel } = require('../services/excel.service');
+const { getCache, setCache, invalidatePrefix } = require('../utils/cache');
 
 // ===================== ADMISSION INQUIRY LEADS =====================
 
 const getInquiries = async (req, res, next) => {
   try {
-    const inquiries = await prisma.admissionInquiry.findMany({
-      where: { deletedAt: null },
-      orderBy: { createdAt: 'desc' },
+    const { page, limit } = req.query;
+    const parsedLimit = limit ? Math.min(Math.max(parseInt(limit, 10) || 50, 1), 200) : undefined;
+    const parsedPage = page ? Math.max(parseInt(page, 10) || 1, 1) : 1;
+    const skip = parsedLimit ? (parsedPage - 1) * parsedLimit : undefined;
+
+    const where = { deletedAt: null };
+    const [inquiries, totalCount] = await Promise.all([
+      prisma.admissionInquiry.findMany({
+        where,
+        select: {
+          id: true,
+          inquiryNo: true,
+          studentName: true,
+          parentName: true,
+          phone: true,
+          email: true,
+          targetStandardId: true,
+          status: true,
+          nextFollowUp: true,
+          notes: true,
+          createdAt: true,
+        },
+        orderBy: { createdAt: 'desc' },
+        ...(parsedLimit ? { take: parsedLimit, skip } : {}),
+      }),
+      parsedLimit ? prisma.admissionInquiry.count({ where }) : Promise.resolve(null),
+    ]);
+
+    res.status(200).json({
+      success: true,
+      data: inquiries,
+      ...(parsedLimit ? {
+        pagination: {
+          page: parsedPage,
+          limit: parsedLimit,
+          total: totalCount,
+          totalPages: Math.ceil(totalCount / parsedLimit),
+        },
+      } : {}),
     });
-    res.status(200).json({ success: true, data: inquiries });
   } catch (err) {
     next(err);
   }
@@ -198,13 +234,37 @@ const resolveComplaint = async (req, res, next) => {
 const getAnnouncements = async (req, res, next) => {
   try {
     const { targetRole } = req.query;
+    const cacheKey = `crm:announcements:${targetRole || 'ALL_ROLES'}`;
+    const cached = getCache(cacheKey);
+    if (cached) {
+      res.setHeader('X-Cache', 'HIT');
+      return res.status(200).json({ success: true, data: cached });
+    }
+
     const where = { deletedAt: null };
     if (targetRole) where.targetRole = { in: ['ALL', targetRole] };
 
     const circulars = await prisma.announcement.findMany({
       where,
+      select: {
+        id: true,
+        titleEn: true,
+        titleGu: true,
+        titleHi: true,
+        contentEn: true,
+        contentGu: true,
+        contentHi: true,
+        targetRole: true,
+        priority: true,
+        publishedAt: true,
+        createdAt: true,
+      },
       orderBy: { publishedAt: 'desc' },
+      take: 50,
     });
+
+    setCache(cacheKey, circulars, 30 * 1000);
+    res.setHeader('X-Cache', 'MISS');
     res.status(200).json({ success: true, data: circulars });
   } catch (err) {
     next(err);
@@ -224,6 +284,8 @@ const broadcastAnnouncement = async (req, res, next) => {
         authorId: req.user.id,
       },
     });
+
+    invalidatePrefix('crm:announcements:');
 
     if (sendSMSAlert) {
       await sendSMS('ALL_REGISTERED_CONTACTS', `DJMHS High School Notice: ${title}. Please visit your institution web portal for full circular details.`);

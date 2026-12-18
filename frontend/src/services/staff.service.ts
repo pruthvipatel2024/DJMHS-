@@ -28,13 +28,13 @@ export interface Staff {
 }
 
 export const StaffService = {
-  getStaff: async (params?: StaffQueryParams): Promise<Staff[]> => {
-    const res = await api.get('/staff', { params });
+  getStaff: async (params?: StaffQueryParams, signal?: AbortSignal): Promise<Staff[]> => {
+    const res = await api.get('/staff', { params, signal });
     return res.data.data || [];
   },
 
-  getStaffById: async (id: string): Promise<Staff> => {
-    const res = await api.get(`/staff/${id}`);
+  getStaffById: async (id: string, signal?: AbortSignal): Promise<Staff> => {
+    const res = await api.get(`/staff/${id}`, { signal });
     return res.data.data;
   },
 

@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import NotificationService, { InAppNotification } from '../../services/notification.service';
+import { isAbortError } from '../../services/api';
 import { useAuth } from '../../features/auth/AuthContext';
 
 interface NotificationDropdownProps {
@@ -65,22 +66,34 @@ const NotificationDropdown: React.FC<NotificationDropdownProps> = ({ align = 'ri
   const dropdownRef = useRef<HTMLDivElement>(null);
 
   // Fetch notifications from server
-  const loadNotifications = async () => {
+  const loadNotifications = async (signal?: AbortSignal) => {
     try {
-      const data = await NotificationService.getNotifications();
+      const data = await NotificationService.getNotifications(signal);
+      if (signal?.aborted) return;
       setNotifications(data.notifications);
       setUnreadCount(data.unreadCount);
     } catch (err) {
+      if (isAbortError(err) || signal?.aborted) return;
       setNotifications([]);
       setUnreadCount(0);
     }
   };
 
   useEffect(() => {
-    loadNotifications();
-    // Poll notifications every 60 seconds
-    const interval = setInterval(loadNotifications, 60000);
-    return () => clearInterval(interval);
+    let activeController = new AbortController();
+    loadNotifications(activeController.signal);
+
+    // Poll notifications every 60 seconds, aborting any stale in-flight request
+    const interval = setInterval(() => {
+      activeController.abort();
+      activeController = new AbortController();
+      loadNotifications(activeController.signal);
+    }, 60000);
+
+    return () => {
+      clearInterval(interval);
+      activeController.abort();
+    };
   }, []);
 
   // Handle click outside to close dropdown

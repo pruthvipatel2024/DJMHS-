@@ -24,7 +24,7 @@ import {
   Download,
   Database,
 } from 'lucide-react';
-import api from '../../services/api';
+import api, { isAbortError } from '../../services/api';
 import SettingsService, { SubjectItem, StaffSubjectAllocation } from '../../services/settings.service';
 import LoadingSkeleton from '../../components/States/LoadingSkeleton';
 import Modal from '../../components/Modal/Modal';
@@ -124,13 +124,14 @@ const SettingsPage: React.FC = () => {
     StorageService.set('sdjm_settings_tab', activeTab);
   }, [activeTab]);
 
-  const fetchSettings = async () => {
+  const fetchSettings = async (signal?: AbortSignal) => {
     try {
       const [settingsRes, staffRes, allocationsRes] = await Promise.all([
-        api.get('/settings'),
-        api.get('/staff'),
+        api.get('/settings', { signal }),
+        api.get('/staff', { signal }),
         SettingsService.getSubjectAllocations(),
       ]);
+      if (signal?.aborted) return;
 
       if (settingsRes.data?.data) {
         const settingsData = settingsRes.data.data;
@@ -156,14 +157,17 @@ const SettingsPage: React.FC = () => {
         setAllocations(allocationsRes);
       }
     } catch (e: any) {
+      if (isAbortError(e) || signal?.aborted) return;
       setErrorMsg(e.response?.data?.message || 'Unable to load institutional parameters from database.');
     } finally {
-      setLoading(false);
+      if (!signal?.aborted) setLoading(false);
     }
   };
 
   useEffect(() => {
-    fetchSettings();
+    const controller = new AbortController();
+    fetchSettings(controller.signal);
+    return () => controller.abort();
   }, []);
 
   // Update division dropdown when standard changes in allocation tab

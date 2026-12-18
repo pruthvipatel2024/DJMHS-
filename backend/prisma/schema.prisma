@@ -77,6 +77,9 @@ model User {
 
   @@index([roleId])
   @@index([identifier])
+  @@index([email])
+  @@index([phone])
+  @@index([deletedAt])
 }
 
 model Session {
@@ -92,6 +95,7 @@ model Session {
   updatedAt    DateTime @updatedAt
 
   @@index([userId])
+  @@index([userId, expiresAt])
 }
 
 model AuditLog {
@@ -179,6 +183,7 @@ model Division {
 
   @@unique([standardId, name])
   @@index([standardId])
+  @@index([deletedAt])
 }
 
 model Subject {
@@ -196,6 +201,7 @@ model Subject {
   deletedAt       DateTime?
 
   @@index([standardId])
+  @@index([deletedAt])
 }
 
 // ----------------------------------------------------------------------
@@ -247,6 +253,7 @@ model Staff {
   deletedAt          DateTime?
 
   @@index([departmentId])
+  @@index([deletedAt, empId])
 }
 
 model StaffSubjectMapping {
@@ -322,6 +329,7 @@ model Student {
   @@unique([divisionId, rollNumber, status]) // Roll no unique per active division
   @@index([divisionId])
   @@index([grNumber])
+  @@index([status, deletedAt])
 }
 
 model Parent {
@@ -450,6 +458,8 @@ model StudentAttendance {
   @@unique([studentId, date])
   @@index([divisionId, date])
   @@index([studentId])
+  @@index([date, status])
+  @@index([updatedAt])
 }
 
 // ----------------------------------------------------------------------
@@ -484,6 +494,7 @@ model Exam {
 
   @@index([standardId])
   @@index([academicYearId])
+  @@index([deletedAt, startDate])
 }
 
 model ExamSchedule {
@@ -638,6 +649,7 @@ model FeePayment {
 
   @@index([studentId])
   @@index([feeInstallmentId])
+  @@index([paymentDate])
 }
 
 // ----------------------------------------------------------------------
@@ -676,6 +688,7 @@ model Announcement {
   deletedAt   DateTime?
 
   @@index([targetRole])
+  @@index([deletedAt, createdAt])
 }
 
 enum ComplaintCategory {
@@ -743,6 +756,7 @@ model AdmissionInquiry {
   deletedAt          DateTime?
 
   @@index([status])
+  @@index([deletedAt, createdAt])
 }
 
 model Holiday {
@@ -811,6 +825,7 @@ model Notification {
   createdAt   DateTime            @default(now())
 
   @@index([recipientId, isRead])
+  @@index([recipientId, createdAt])
 }
 
 model Setting {

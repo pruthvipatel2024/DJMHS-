@@ -13,13 +13,16 @@ const PortalDashboard: React.FC = () => {
   const [imageError, setImageError] = useState(false);
 
   useEffect(() => {
+    const controller = new AbortController();
     const fetchPortal = async () => {
       setLoading(true);
       try {
-        const portalData = await DashboardService.getPortalMetrics(activeSibling?.id);
+        const portalData = await DashboardService.getPortalMetrics(activeSibling?.id, controller.signal);
+        if (controller.signal.aborted) return;
         setData(portalData);
         setImageError(false);
-      } catch (err) {
+      } catch (err: any) {
+        if (err?.name === 'CanceledError' || err?.code === 'ERR_CANCELED' || controller.signal.aborted) return;
         setData({
           student: activeSibling || null,
           metrics: { attendancePercentage: 0, pendingFeeBalance: 0, nextExamTitle: 'No Upcoming Exam', nextExamDate: '-' },
@@ -27,10 +30,11 @@ const PortalDashboard: React.FC = () => {
           announcements: []
         });
       } finally {
-        setLoading(false);
+        if (!controller.signal.aborted) setLoading(false);
       }
     };
     fetchPortal();
+    return () => controller.abort();
   }, [activeSibling]);
 
   if (loading) return <LoadingSkeleton rows={3} type="card" />;

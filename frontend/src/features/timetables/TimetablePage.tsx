@@ -17,7 +17,7 @@ import {
   Trash2,
   AlertTriangle,
 } from 'lucide-react';
-import api from '../../services/api';
+import api, { isAbortError } from '../../services/api';
 import TimetableService from '../../services/timetable.service';
 import TimetableCellModal from './TimetableCellModal';
 import Modal from '../../components/Modal/Modal';
@@ -81,12 +81,17 @@ const TimetablePage: React.FC = () => {
 
   // Load divisions, departments, and staff members
   useEffect(() => {
+    const controller = new AbortController();
     const fetchMetadata = async () => {
       try {
         const [settingsRes, staffRes] = await Promise.all([
-          api.get('/settings'),
-          api.get('/staff').catch(() => ({ data: { data: [] } })),
+          api.get('/settings', { signal: controller.signal }),
+          api.get('/staff', { signal: controller.signal }).catch((e) => {
+            if (isAbortError(e)) throw e;
+            return { data: { data: [] } };
+          }),
         ]);
+        if (controller.signal.aborted) return;
 
         const list: any[] = [];
         settingsRes.data.data.standards?.forEach((std: any) => {
@@ -127,11 +132,13 @@ const TimetablePage: React.FC = () => {
           }
         }
       } catch (err) {
+        if (isAbortError(err) || controller.signal.aborted) return;
         setDivisions([]);
         setStaffList([]);
       }
     };
     fetchMetadata();
+    return () => controller.abort();
   }, [user, currentStaffId, isTeacher]);
 
   // Fetch timetable slots based on active viewMode

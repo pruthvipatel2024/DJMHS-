@@ -14,6 +14,7 @@ import {
   BarChart2
 } from 'lucide-react';
 import DashboardService, { AdminDashboardData } from '../../services/dashboard.service';
+import { isAbortError } from '../../services/api';
 import LoadingSkeleton from '../../components/States/LoadingSkeleton';
 import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
@@ -38,12 +39,15 @@ const AdminDashboard: React.FC = () => {
   const adminDesig = staff?.designation?.replace('_', ' ') || 'Institutional Administrator';
 
   useEffect(() => {
+    const controller = new AbortController();
     const fetchDashboard = async () => {
       try {
-        const dashboardData = await DashboardService.getAdminMetrics();
+        const dashboardData = await DashboardService.getAdminMetrics(controller.signal);
+        if (controller.signal.aborted) return;
         setData(dashboardData);
         StorageService.set('sdjm_admin_dashboard_cache', dashboardData);
       } catch (err) {
+        if (isAbortError(err) || controller.signal.aborted) return;
         if (!data) {
           setData({
             metrics: { totalStudents: 0, totalStaff: 0, totalDivisions: 0, attendancePercentage: 0, totalFeeCollected: 0, totalPendingDues: 0 },
@@ -54,10 +58,11 @@ const AdminDashboard: React.FC = () => {
           });
         }
       } finally {
-        setLoading(false);
+        if (!controller.signal.aborted) setLoading(false);
       }
     };
     fetchDashboard();
+    return () => controller.abort();
   }, []);
 
   if (loading && !data) return <LoadingSkeleton rows={4} type="card" />;

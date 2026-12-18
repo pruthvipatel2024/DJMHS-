@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useParams, Link, useNavigate } from 'react-router-dom';
 import { Users, BookOpen, CalendarCheck, ArrowLeft, Mail, Phone, MapPin, Award, Edit3, CheckCircle2 } from 'lucide-react';
-import api from '../../services/api';
+import api, { isAbortError } from '../../services/api';
 import LoadingSkeleton from '../../components/States/LoadingSkeleton';
 import { formatDate } from '../../utils/date.utils';
 import { getFullPhotoUrl } from '../../utils/photo.utils';
@@ -17,20 +17,24 @@ const StaffProfilePage: React.FC = () => {
   const [showEditModal, setShowEditModal] = useState(false);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
 
-  const fetchStaff = async () => {
+  const fetchStaff = async (signal?: AbortSignal) => {
     try {
-      const res = await api.get(`/staff/${id}`);
+      const res = await api.get(`/staff/${id}`, { signal });
+      if (signal?.aborted) return;
       setStaff(res.data.data);
       setImageError(false);
     } catch (e) {
+      if (isAbortError(e) || signal?.aborted) return;
       setStaff(null);
     } finally {
-      setLoading(false);
+      if (!signal?.aborted) setLoading(false);
     }
   };
 
   useEffect(() => {
-    fetchStaff();
+    const controller = new AbortController();
+    fetchStaff(controller.signal);
+    return () => controller.abort();
   }, [id]);
 
   if (loading) return <LoadingSkeleton rows={5} />;

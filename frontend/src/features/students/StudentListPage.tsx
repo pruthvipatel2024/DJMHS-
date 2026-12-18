@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { Plus, GraduationCap, ArrowUpRight, CheckCircle2, Building2, Users, FileSpreadsheet, Sparkles, Filter, X } from 'lucide-react';
 import DataTable, { Column } from '../../components/DataTable/DataTable';
-import api from '../../services/api';
+import api, { isAbortError } from '../../services/api';
 import StudentFormModal from './StudentFormModal';
 import StudentPromotionModal from './StudentPromotionModal';
 import ConfirmDialog from '../../components/States/ConfirmDialog';
@@ -61,33 +61,41 @@ const StudentListPage: React.FC = () => {
 
   // Load all standards and divisions from settings
   useEffect(() => {
+    const controller = new AbortController();
     const fetchStandards = async () => {
       try {
-        const res = await api.get('/settings');
+        const res = await api.get('/settings', { signal: controller.signal });
+        if (controller.signal.aborted) return;
         if (res.data?.data?.standards && Array.isArray(res.data.data.standards)) {
           setStandards(res.data.data.standards);
         }
       } catch (e) {
+        if (isAbortError(e) || controller.signal.aborted) return;
         console.warn('Failed to load standards for filters', e);
       }
     };
     fetchStandards();
+    return () => controller.abort();
   }, []);
 
-  const fetchStudents = async () => {
+  const fetchStudents = async (signal?: AbortSignal) => {
     setLoading(true);
     try {
-      const data = await StudentService.getStudents();
+      const data = await StudentService.getStudents(undefined, signal);
+      if (signal?.aborted) return;
       setAllStudents(data || []);
     } catch (e) {
+      if (isAbortError(e) || signal?.aborted) return;
       setAllStudents([]);
     } finally {
-      setLoading(false);
+      if (!signal?.aborted) setLoading(false);
     }
   };
 
   useEffect(() => {
-    fetchStudents();
+    const controller = new AbortController();
+    fetchStudents(controller.signal);
+    return () => controller.abort();
   }, []);
 
   // Filter students class-wise and standard-wise on client side for instantaneous tabs switching

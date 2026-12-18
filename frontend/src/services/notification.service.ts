@@ -1,4 +1,4 @@
-import api from './api';
+import api, { isAbortError } from './api';
 
 export interface InAppNotification {
   id: string;
@@ -18,14 +18,15 @@ export interface NotificationResponse {
 }
 
 export const NotificationService = {
-  getNotifications: async (): Promise<{ notifications: InAppNotification[]; unreadCount: number }> => {
+  getNotifications: async (signal?: AbortSignal): Promise<{ notifications: InAppNotification[]; unreadCount: number }> => {
     try {
-      const res = await api.get<NotificationResponse>('/notifications');
+      const res = await api.get<NotificationResponse>('/notifications', { signal });
       return {
         notifications: res.data?.data || [],
         unreadCount: res.data?.unreadCount || 0,
       };
     } catch (err) {
+      if (isAbortError(err)) throw err;
       return { notifications: [], unreadCount: 0 };
     }
   },

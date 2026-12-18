@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { UserPlus, CheckCircle2, ArrowRight, Phone, Mail, FileSpreadsheet } from 'lucide-react';
 import DataTable, { Column } from '../../components/DataTable/DataTable';
-import api from '../../services/api';
+import api, { isAbortError } from '../../services/api';
 import { useNavigate } from 'react-router-dom';
 import LoadingSkeleton from '../../components/States/LoadingSkeleton';
 import { useTranslation } from 'react-i18next';
@@ -16,20 +16,24 @@ const InquiriesPage: React.FC = () => {
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [showModal, setShowModal] = useState(false);
 
-  const fetchLeads = async () => {
+  const fetchLeads = async (signal?: AbortSignal) => {
     setLoading(true);
     try {
-      const data = await CrmService.getInquiries();
+      const data = await CrmService.getInquiries(undefined, signal);
+      if (signal?.aborted) return;
       setInquiries(data);
     } catch (e) {
+      if (isAbortError(e) || signal?.aborted) return;
       setInquiries([]);
     } finally {
-      setLoading(false);
+      if (!signal?.aborted) setLoading(false);
     }
   };
 
   useEffect(() => {
-    fetchLeads();
+    const controller = new AbortController();
+    fetchLeads(controller.signal);
+    return () => controller.abort();
   }, []);
 
   const handleConvert = async (item: any) => {

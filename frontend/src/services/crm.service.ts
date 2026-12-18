@@ -47,8 +47,8 @@ export interface Announcement {
 
 export const CrmService = {
   // Admission Inquiries
-  getInquiries: async (params?: { status?: string }): Promise<AdmissionInquiry[]> => {
-    const res = await api.get('/crm/inquiries', { params });
+  getInquiries: async (params?: { status?: string }, signal?: AbortSignal): Promise<AdmissionInquiry[]> => {
+    const res = await api.get('/crm/inquiries', { params, signal });
     return res.data.data || [];
   },
   createInquiry: async (data: Partial<AdmissionInquiry>): Promise<AdmissionInquiry> => {

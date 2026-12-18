@@ -46,24 +46,36 @@ const getAttendanceByDivision = async (req, res, next) => {
 
     const targetDivId = division ? division.id : divisionId;
 
-    // Find active students strictly belonging to this division
-    let students = [];
-    if (targetDivId) {
-      students = await prisma.student.findMany({
-        where: { divisionId: targetDivId, status: 'ACTIVE', deletedAt: null },
-        orderBy: [{ rollNumber: 'asc' }, { firstName: 'asc' }],
-      });
-    }
-
-    // Query existing attendance records for the target date
-    const existingRecords = targetDivId
-      ? await prisma.studentAttendance.findMany({
-          where: {
-            divisionId: targetDivId,
-            date: queryDate,
-          },
-        })
-      : [];
+    // Query students and existing attendance records in parallel
+    const [students, existingRecords] = targetDivId
+      ? await Promise.all([
+          prisma.student.findMany({
+            where: { divisionId: targetDivId, status: 'ACTIVE', deletedAt: null },
+            select: {
+              id: true,
+              grNumber: true,
+              rollNumber: true,
+              firstName: true,
+              lastName: true,
+              photoUrl: true,
+              gender: true,
+            },
+            orderBy: [{ rollNumber: 'asc' }, { firstName: 'asc' }],
+          }),
+          prisma.studentAttendance.findMany({
+            where: {
+              divisionId: targetDivId,
+              date: queryDate,
+            },
+            select: {
+              id: true,
+              studentId: true,
+              status: true,
+              remarks: true,
+            },
+          }),
+        ])
+      : [[], []];
 
     // Query all historical attendance records for the students in this division to compute cumulative percentages
     const studentIds = students.map((s) => s.id);

@@ -49,19 +49,19 @@ export interface AdminDashboardData {
 }
 
 export const DashboardService = {
-  getAdminMetrics: async (): Promise<AdminDashboardData> => {
-    const res = await api.get('/dashboard/admin');
+  getAdminMetrics: async (signal?: AbortSignal): Promise<AdminDashboardData> => {
+    const res = await api.get('/dashboard/admin', { signal });
     return res.data.data;
   },
 
-  getTeacherMetrics: async (): Promise<any> => {
-    const res = await api.get('/dashboard/teacher');
+  getTeacherMetrics: async (signal?: AbortSignal): Promise<any> => {
+    const res = await api.get('/dashboard/teacher', { signal });
     return res.data.data;
   },
 
-  getPortalMetrics: async (studentId?: string): Promise<any> => {
+  getPortalMetrics: async (studentId?: string, signal?: AbortSignal): Promise<any> => {
     const query = studentId ? `?studentId=${studentId}` : '';
-    const res = await api.get(`/dashboard/portal${query}`);
+    const res = await api.get(`/dashboard/portal${query}`, { signal });
     return res.data.data;
   },
 };

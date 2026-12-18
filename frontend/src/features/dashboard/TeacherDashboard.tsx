@@ -55,9 +55,11 @@ const TeacherDashboard: React.FC = () => {
   const [imageError, setImageError] = useState<boolean>(false);
 
   useEffect(() => {
+    const controller = new AbortController();
     const fetchDashboard = async () => {
       try {
-        const teacherData = await DashboardService.getTeacherMetrics();
+        const teacherData = await DashboardService.getTeacherMetrics(controller.signal);
+        if (controller.signal.aborted) return;
         setData(teacherData);
         StorageService.set('sdjm_teacher_dashboard_cache', teacherData);
         if (teacherData?.activeScheduleDay) {
@@ -65,13 +67,15 @@ const TeacherDashboard: React.FC = () => {
         } else if (teacherData?.todayDayCode && teacherData.todayDayCode !== 'SUN') {
           setSelectedDay(teacherData.todayDayCode);
         }
-      } catch (err) {
+      } catch (err: any) {
+        if (err?.name === 'CanceledError' || err?.code === 'ERR_CANCELED' || controller.signal.aborted) return;
         console.warn('Failed to load teacher dashboard data:', err);
       } finally {
-        setLoading(false);
+        if (!controller.signal.aborted) setLoading(false);
       }
     };
     fetchDashboard();
+    return () => controller.abort();
   }, []);
 
   const {
