@@ -1,234 +1,173 @@
-const ExcelJS = require('exceljs');
+const writeXlsxFile = require('write-excel-file/node');
+const readXlsxFile = require('read-excel-file/node');
 const prisma = require('../config/db');
 
-/**
- * Create a styled Excel workbook for exported institutional grids
- */
-/**
- * Create a styled Excel workbook for exported institutional grids with auto-adjusted column width and row height
- */
-const exportToExcel = async (sheetName, columns, rows) => {
-  const workbook = new ExcelJS.Workbook();
-  workbook.creator = 'DJMHS High School ERP';
-  workbook.lastModifiedBy = 'DJMHS High School ERP';
-  workbook.created = new Date();
-  workbook.modified = new Date();
+const toBuffer = async (output) => {
+  const resolved = typeof output?.then === 'function' ? await output : output;
+  if (Buffer.isBuffer(resolved)) return resolved;
+  if (resolved && typeof resolved.toBuffer === 'function') {
+    return await resolved.toBuffer();
+  }
+  if (resolved && typeof resolved.on === 'function') {
+    return new Promise((resolve, reject) => {
+      const chunks = [];
+      resolved.on('data', (chunk) => chunks.push(chunk));
+      resolved.on('end', () => resolve(Buffer.concat(chunks)));
+      resolved.on('error', reject);
+    });
+  }
+  throw new Error('Unexpected Excel output stream format.');
+};
 
-  const sheet = workbook.addWorksheet(sheetName, {
-    properties: { tabColor: { argb: 'FF1E3A8A' } },
-    views: [{ state: 'frozen', ySplit: 1 }], // Freeze header row
-  });
+const normalizeHexColor = (hex, fallback = '#1E3A8A') => {
+  if (!hex) return fallback;
+  const clean = String(hex).replace(/^#/, '');
+  const rgb = clean.length === 8 && clean.toUpperCase().startsWith('FF') ? clean.slice(2) : clean;
+  return `#${rgb.slice(0, 6)}`;
+};
 
-  // Assign column definitions
-  sheet.columns = columns.map((col) => ({
-    header: col.header,
-    key: col.key,
+const toCellText = (val) => {
+  if (val === undefined || val === null) return '';
+  if (val instanceof Date) return val.toISOString().split('T')[0];
+  return String(val);
+};
+
+const buildSheetPayload = (columns = [], rows = [], headerColor = '#1E3A8A') => {
+  const safeCols = columns.length > 0 ? columns : [{ header: 'Data', key: 'data' }];
+  const headerHex = normalizeHexColor(headerColor);
+
+  const headerRow = safeCols.map((col) => ({
+    value: col.header || col.key || '',
+    type: String,
+    fontWeight: 'bold',
+    fontSize: 11,
+    color: '#FFFFFF',
+    backgroundColor: headerHex,
+    align: 'center',
+    alignVertical: 'center',
+    wrap: true,
+    borderColor: '#0F172A',
+    borderStyle: 'thin',
+    height: 28,
   }));
 
-  // Style Header Row (Row 1)
-  const headerRow = sheet.getRow(1);
-  headerRow.height = 28; // Comfortable header height
-  headerRow.eachCell((cell) => {
-    cell.fill = {
-      type: 'pattern',
-      pattern: 'solid',
-      fgColor: { argb: 'FF1E3A8A' }, // Deep institutional navy blue
-    };
-    cell.font = {
-      name: 'Calibri',
-      family: 2,
-      size: 11,
-      bold: true,
-      color: { argb: 'FFFFFFFF' },
-    };
-    cell.alignment = {
-      vertical: 'middle',
-      horizontal: 'center',
-      wrapText: true,
-    };
-    cell.border = {
-      top: { style: 'thin', color: { argb: 'FF0F172A' } },
-      left: { style: 'thin', color: { argb: 'FF334155' } },
-      bottom: { style: 'medium', color: { argb: 'FF0F172A' } },
-      right: { style: 'thin', color: { argb: 'FF334155' } },
-    };
-  });
-
-  // Insert and style Data Rows
-  rows.forEach((rowData, index) => {
-    const r = sheet.addRow(rowData);
-    r.height = 22; // Comfortable data row height
+  const dataRows = (rows || []).map((rowData, index) => {
     const isEven = (index + 2) % 2 === 0;
-
-    r.eachCell({ includeEmpty: true }, (cell) => {
-      cell.font = {
-        name: 'Calibri',
-        size: 10,
-        color: { argb: 'FF1E293B' },
-      };
-      cell.alignment = {
-        vertical: 'middle',
-        horizontal: 'left',
-        wrapText: false,
-      };
-      cell.fill = {
-        type: 'pattern',
-        pattern: 'solid',
-        fgColor: { argb: isEven ? 'FFF8FAFC' : 'FFFFFFFF' }, // Subtle zebra striping
-      };
-      cell.border = {
-        top: { style: 'thin', color: { argb: 'FFE2E8F0' } },
-        left: { style: 'thin', color: { argb: 'FFE2E8F0' } },
-        bottom: { style: 'thin', color: { argb: 'FFE2E8F0' } },
-        right: { style: 'thin', color: { argb: 'FFE2E8F0' } },
+    const bg = isEven ? '#F8FAFC' : '#FFFFFF';
+    return safeCols.map((col) => {
+      const raw = rowData?.[col.key];
+      const isNumber = typeof raw === 'number' && Number.isFinite(raw);
+      return {
+        value: raw === undefined || raw === null ? '' : (isNumber ? raw : toCellText(raw)),
+        type: isNumber ? Number : String,
+        fontSize: 10,
+        color: '#1E293B',
+        backgroundColor: bg,
+        align: 'left',
+        alignVertical: 'center',
+        borderColor: '#E2E8F0',
+        borderStyle: 'thin',
+        height: 22,
       };
     });
   });
 
-  // Dynamically calculate and adjust column widths based on maximum content length
-  sheet.columns.forEach((column) => {
-    let maxLen = column.header ? column.header.toString().length : 10;
-    column.eachCell({ includeEmpty: false }, (cell) => {
-      const val = cell.value !== undefined && cell.value !== null ? cell.value.toString() : '';
-      if (val.length > maxLen) {
-        maxLen = val.length;
-      }
-    });
-    // Set auto-adjusted width with comfortable padding (bounded min: 14, max: 48)
-    column.width = Math.min(Math.max(maxLen + 5, 14), 48);
+  const colWidths = safeCols.map((col) => {
+    let maxLen = (col.header || col.key || '').toString().length;
+    for (const rowData of rows || []) {
+      const len = toCellText(rowData?.[col.key]).length;
+      if (len > maxLen) maxLen = len;
+    }
+    return { width: Math.min(Math.max(maxLen + 5, 14), 48) };
   });
 
-  return await workbook.xlsx.writeBuffer();
+  return {
+    data: [headerRow, ...dataRows],
+    columns: colWidths,
+  };
 };
 
 /**
- * Create a rich multi-sheet Excel workbook with customized tab colors and auto-dimensioned columns/rows
+ * Create a styled Excel workbook for exported institutional grids with auto-adjusted column width
+ */
+const exportToExcel = async (sheetName, columns, rows) => {
+  const safeSheetName = (sheetName || 'Sheet1').replace(/[/\\?*:[\]]/g, '_').substring(0, 31);
+  const { data, columns: colWidths } = buildSheetPayload(columns, rows, '#1E3A8A');
+
+  return await toBuffer(
+    writeXlsxFile(data, {
+      columns: colWidths,
+      sheet: safeSheetName,
+      stickyRowsCount: 1,
+      fontFamily: 'Calibri',
+    })
+  );
+};
+
+/**
+ * Create a rich multi-sheet Excel workbook with customized tab colors and auto-dimensioned columns
  * @param {Array<{ sheetName: string, tabColor?: string, columns: Array<{header: string, key: string}>, rows: Array<any> }>} sheets
  */
 const exportMultiSheetExcel = async (sheets) => {
-  const workbook = new ExcelJS.Workbook();
-  workbook.creator = 'DJMHS High School ERP';
-  workbook.lastModifiedBy = 'DJMHS High School ERP';
-  workbook.created = new Date();
-  workbook.modified = new Date();
+  const safeSheets = (sheets && sheets.length > 0)
+    ? sheets
+    : [{ sheetName: 'Summary', columns: [{ header: 'Status', key: 'status' }], rows: [] }];
 
-  sheets.forEach(({ sheetName, tabColor, columns, rows }) => {
-    // Sanitize sheet name (Excel limits sheet names to 31 chars and no / \ ? * : [ ])
-    const safeSheetName = (sheetName || 'Sheet').replace(/[/\\?*:[\]]/g, '_').substring(0, 31);
-    const colorHex = tabColor ? (tabColor.startsWith('FF') ? tabColor : `FF${tabColor.replace('#', '')}`) : 'FF1E3A8A';
-
-    const sheet = workbook.addWorksheet(safeSheetName, {
-      properties: { tabColor: { argb: colorHex } },
-      views: [{ state: 'frozen', ySplit: 1 }],
-    });
-
-    sheet.columns = (columns || []).map((col) => ({
-      header: col.header,
-      key: col.key,
-    }));
-
-    // Format Header Row
-    const headerRow = sheet.getRow(1);
-    headerRow.height = 28;
-    headerRow.eachCell((cell) => {
-      cell.fill = {
-        type: 'pattern',
-        pattern: 'solid',
-        fgColor: { argb: colorHex },
-      };
-      cell.font = {
-        name: 'Calibri',
-        family: 2,
-        size: 11,
-        bold: true,
-        color: { argb: 'FFFFFFFF' },
-      };
-      cell.alignment = {
-        vertical: 'middle',
-        horizontal: 'center',
-        wrapText: true,
-      };
-      cell.border = {
-        top: { style: 'thin', color: { argb: 'FF0F172A' } },
-        left: { style: 'thin', color: { argb: 'FF334155' } },
-        bottom: { style: 'medium', color: { argb: 'FF0F172A' } },
-        right: { style: 'thin', color: { argb: 'FF334155' } },
-      };
-    });
-
-    // Format Data Rows
-    (rows || []).forEach((rowData, index) => {
-      const r = sheet.addRow(rowData);
-      r.height = 22;
-      const isEven = (index + 2) % 2 === 0;
-
-      r.eachCell({ includeEmpty: true }, (cell) => {
-        cell.font = {
-          name: 'Calibri',
-          size: 10,
-          color: { argb: 'FF1E293B' },
-        };
-        cell.alignment = {
-          vertical: 'middle',
-          horizontal: 'left',
-          wrapText: false,
-        };
-        cell.fill = {
-          type: 'pattern',
-          pattern: 'solid',
-          fgColor: { argb: isEven ? 'FFF8FAFC' : 'FFFFFFFF' },
-        };
-        cell.border = {
-          top: { style: 'thin', color: { argb: 'FFE2E8F0' } },
-          left: { style: 'thin', color: { argb: 'FFE2E8F0' } },
-          bottom: { style: 'thin', color: { argb: 'FFE2E8F0' } },
-          right: { style: 'thin', color: { argb: 'FFE2E8F0' } },
-        };
-      });
-    });
-
-    // Dynamically calculate and adjust column widths
-    sheet.columns.forEach((column) => {
-      let maxLen = column.header ? column.header.toString().length : 10;
-      column.eachCell({ includeEmpty: false }, (cell) => {
-        const val = cell.value !== undefined && cell.value !== null ? cell.value.toString() : '';
-        if (val.length > maxLen) {
-          maxLen = val.length;
-        }
-      });
-      column.width = Math.min(Math.max(maxLen + 5, 14), 48);
-    });
+  const sheetObjects = safeSheets.map(({ sheetName, tabColor, columns, rows }, idx) => {
+    const safeName = (sheetName || `Sheet_${idx + 1}`).replace(/[/\\?*:[\]]/g, '_').substring(0, 31);
+    const { data, columns: colWidths } = buildSheetPayload(columns, rows, tabColor || '#1E3A8A');
+    return {
+      sheet: safeName,
+      data,
+      columns: colWidths,
+      stickyRowsCount: 1,
+    };
   });
 
-  return await workbook.xlsx.writeBuffer();
+  return await toBuffer(
+    writeXlsxFile(sheetObjects, {
+      fontFamily: 'Calibri',
+    })
+  );
+};
+
+const cellText = (row, index) => {
+  const val = row?.[index];
+  if (val === undefined || val === null) return '';
+  if (val instanceof Date) return val.toISOString().split('T')[0];
+  return String(val).trim();
 };
 
 /**
  * Parse and validate Student Excel file for Bulk Import & New Admissions
  */
 const parseStudentBulkImport = async (filePath, adminUserId) => {
-  const workbook = new ExcelJS.Workbook();
-  await workbook.xlsx.readFile(filePath);
-  const sheet = workbook.worksheets[0];
+  const result = await readXlsxFile(filePath, { sheet: 1 });
+  const rows = Array.isArray(result) && result[0] && Array.isArray(result[0].data)
+    ? result[0].data
+    : (Array.isArray(result) ? result : []);
 
   const rawRows = [];
-  sheet.eachRow({ includeEmpty: false }, (row, rowNumber) => {
+  rows.forEach((row, idx) => {
+    const rowNumber = idx + 1;
     if (rowNumber === 1) return; // Skip header
 
-    const grNumber = row.getCell(1).text?.trim() || null;
-    const rollNumber = row.getCell(2).text?.trim() || '01';
-    const firstName = row.getCell(3).text?.trim() || '';
-    const lastName = row.getCell(4).text?.trim() || '';
-    const gender = row.getCell(5).text?.trim() || 'Male';
-    const dobStr = row.getCell(6).text?.trim() || '2010-01-01';
-    const standardName = row.getCell(7).text?.trim() || 'Standard 10';
-    const divisionName = row.getCell(8).text?.trim() || 'A';
-    const fatherName = row.getCell(9).text?.trim() || '';
-    const motherName = row.getCell(10).text?.trim() || '';
-    const parentPhone = row.getCell(11).text?.trim() || '';
-    const parentEmail = row.getCell(12).text?.trim() || '';
-    const address = row.getCell(13).text?.trim() || 'Bhavnagar, Gujarat';
-    const previousSchool = row.getCell(14).text?.trim() || null;
+    const grNumber = cellText(row, 0) || null;
+    const rollNumber = cellText(row, 1) || '01';
+    const firstName = cellText(row, 2);
+    const lastName = cellText(row, 3);
+    const gender = cellText(row, 4) || 'Male';
+    const dobStr = cellText(row, 5) || '2010-01-01';
+    const standardName = cellText(row, 6) || 'Standard 10';
+    const divisionName = cellText(row, 7) || 'A';
+    const fatherName = cellText(row, 8);
+    const motherName = cellText(row, 9);
+    const parentPhone = cellText(row, 10);
+    const parentEmail = cellText(row, 11);
+    const address = cellText(row, 12) || 'Bhavnagar, Gujarat';
+    const previousSchool = cellText(row, 13) || null;
+
+    if (!grNumber && !firstName && !lastName && !parentPhone) return; // Skip blank rows
 
     rawRows.push({
       rowNumber,
