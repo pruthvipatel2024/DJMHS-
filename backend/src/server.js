@@ -5,7 +5,23 @@ const examRoutes = require('./routes/exam.routes');
 const feeRoutes = require('./routes/fee.routes');
 const ocrRoutes = require('./routes/ocr.routes');
 
-const { connectMongo } = require('./config/mongo');
+const { connectMongo, mongoose } = require('./config/mongo');
+
+const MONGO_KEEP_ALIVE_MS = 24 * 60 * 60 * 1000;
+let mongoKeepAliveTimer = null;
+
+const startMongoKeepAlive = () => {
+  if (mongoKeepAliveTimer) clearInterval(mongoKeepAliveTimer);
+  mongoKeepAliveTimer = setInterval(async () => {
+    if (mongoose.connection.readyState !== 1 || !mongoose.connection.db) return;
+    try {
+      await mongoose.connection.db.admin().ping();
+    } catch (err) {
+      console.warn('⚠️ MongoDB keep-alive ping warning:', err.message);
+    }
+  }, MONGO_KEEP_ALIVE_MS);
+  mongoKeepAliveTimer.unref();
+};
 
 app.use('/api/exams', examRoutes);
 app.use('/api/fees', feeRoutes);
@@ -18,6 +34,7 @@ const startServer = async (retries = 5, delayMs = 2000) => {
       await prisma.$connect();
       console.log('--- 🛡️ Database connection established successfully with PostgreSQL / Prisma ---');
       await connectMongo();
+      startMongoKeepAlive();
 
       app.listen(config.port, () => {
         console.log(`========================================================================`);
@@ -46,8 +63,15 @@ process.on('unhandledRejection', (reason) => {
   console.error('Unhandled Rejection at Promise:', reason);
 });
 
-process.on('SIGTERM', async () => {
-  console.log('SIGTERM signal received: shutting down HTTP server and Prisma client.');
+const shutdown = async (signal) => {
+  console.log(`${signal} signal received: shutting down HTTP server and Prisma client.`);
+  if (mongoKeepAliveTimer) {
+    clearInterval(mongoKeepAliveTimer);
+    mongoKeepAliveTimer = null;
+  }
   await prisma.$disconnect();
   process.exit(0);
-});
+};
+
+process.on('SIGTERM', () => shutdown('SIGTERM'));
+process.on('SIGINT', () => shutdown('SIGINT'));
