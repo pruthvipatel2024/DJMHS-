@@ -1,4 +1,18 @@
 const prisma = require('../config/db');
+const { mongoose } = require('../config/mongo');
+const Announcement = require('../models/mongo/Announcement.model');
+
+const fetchMongoAnnouncements = async (targetRoles, limitCount) => {
+  if (mongoose.connection.readyState !== 1) return [];
+  const filter = { deletedAt: null };
+  if (targetRoles) filter.targetRole = { $in: targetRoles };
+  const docs = await Announcement.find(filter)
+    .select('titleEn titleGu titleHi contentEn contentGu contentHi priority targetRole createdAt')
+    .sort({ createdAt: -1 })
+    .limit(limitCount)
+    .lean();
+  return docs.map((d) => ({ ...d, id: d._id.toString(), _id: undefined }));
+};
 
 // In-memory cache for dashboard aggregations to provide sub-10ms response times
 const dashboardCache = {
@@ -60,23 +74,7 @@ const getAdminDashboardKPIs = async (req, res, next) => {
         orderBy: { createdAt: 'desc' },
         select: { id: true, actorName: true, action: true, createdAt: true, reason: true },
       }),
-      prisma.announcement.findMany({
-        where: { deletedAt: null },
-        take: 5,
-        orderBy: { createdAt: 'desc' },
-        select: {
-          id: true,
-          titleEn: true,
-          titleGu: true,
-          titleHi: true,
-          contentEn: true,
-          contentGu: true,
-          contentHi: true,
-          priority: true,
-          targetRole: true,
-          createdAt: true,
-        },
-      }),
+      fetchMongoAnnouncements(null, 5),
       prisma.feePayment.findMany({
         take: 100,
         orderBy: { paymentDate: 'desc' },
@@ -230,11 +228,7 @@ const getTeacherDashboard = async (req, res, next) => {
             orderBy: [{ dayOfWeek: 'asc' }, { periodNumber: 'asc' }],
           })
         : [],
-      prisma.announcement.findMany({
-        where: { targetRole: { in: ['ALL', 'TEACHER'] }, deletedAt: null },
-        take: 5,
-        orderBy: { createdAt: 'desc' },
-      }),
+      fetchMongoAnnouncements(['ALL', 'TEACHER'], 5),
     ]);
 
     const isClassTeacher = classTeacherOf.length > 0;
@@ -405,11 +399,7 @@ const getPortalDashboard = async (req, res, next) => {
       prisma.studentAttendance.count({
         where: { studentId: targetStudentId },
       }),
-      prisma.announcement.findMany({
-        where: { targetRole: { in: ['ALL', 'STUDENT', 'PARENT'] }, deletedAt: null },
-        take: 4,
-        orderBy: { createdAt: 'desc' },
-      }),
+      fetchMongoAnnouncements(['ALL', 'STUDENT', 'PARENT'], 4),
     ]);
 
     const totalPending = pendingInstallments.reduce((acc, curr) => acc + (curr.amount - (curr.paidAmount || 0)), 0);

@@ -2,13 +2,15 @@ import api from './api';
 
 export interface AdmissionInquiry {
   id: string;
-  applicantName: string;
+  inquiryNo?: string;
+  studentName?: string;
+  applicantName?: string;
   parentName: string;
   phone: string;
   email?: string;
-  seekingStandard: string;
+  seekingStandard?: string;
   previousSchool?: string;
-  status: 'NEW' | 'CONTACTED' | 'SCHEDULED_VISIT' | 'ADMITTED' | 'REJECTED';
+  status: 'NEW' | 'CONTACTED' | 'SCHEDULED_VISIT' | 'CONVERTED' | 'ADMITTED' | 'REJECTED';
   notes?: string;
   createdAt: string;
 }

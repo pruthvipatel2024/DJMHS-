@@ -1,4 +1,7 @@
 const prisma = require('../config/db');
+const { mongoose } = require('../config/mongo');
+const Announcement = require('../models/mongo/Announcement.model');
+const Notification = require('../models/mongo/Notification.model');
 const { sendSMS } = require('../services/communication.service');
 const { exportToExcel } = require('../services/excel.service');
 const { getCache, setCache, invalidatePrefix } = require('../utils/cache');
@@ -137,6 +140,34 @@ const createInquiry = async (req, res, next) => {
         console.warn('[CRM Inquiry] Non-blocking SMS notice:', smsErr.message);
       }
     }
+
+    // Create an in-app MongoDB Notification for all active ADMIN users
+    if (mongoose.connection.readyState === 1) {
+      try {
+        const adminRole = await prisma.role.findUnique({ where: { name: 'ADMIN' }, select: { id: true } });
+        if (adminRole) {
+          const admins = await prisma.user.findMany({
+            where: { roleId: adminRole.id, deletedAt: null, isActive: true },
+            select: { id: true },
+          });
+          if (admins.length > 0) {
+            await Notification.insertMany(
+              admins.map((a) => ({
+                recipientId: a.id,
+                title: `New Admission Inquiry (${inquiryNo})`,
+                message: `${cleanStudentName} (${cleanPhone}) submitted an admission inquiry.${cleanNotes ? ` Note: ${cleanNotes.slice(0, 120)}` : ''}`,
+                channel: 'IN_APP',
+                isRead: false,
+                sentAt: new Date(),
+              }))
+            );
+          }
+        }
+      } catch (notifErr) {
+        console.warn('[CRM Inquiry] Non-blocking notification notice:', notifErr.message);
+      }
+    }
+
     res.status(201).json({
       success: true,
       message: 'Admission inquiry lead generated successfully.',
@@ -241,27 +272,25 @@ const getAnnouncements = async (req, res, next) => {
       return res.status(200).json({ success: true, data: cached });
     }
 
-    const where = { deletedAt: null };
-    if (targetRole) where.targetRole = { in: ['ALL', targetRole] };
+    if (mongoose.connection.readyState !== 1) {
+      res.setHeader('X-Cache', 'MISS');
+      return res.status(200).json({ success: true, data: [] });
+    }
 
-    const circulars = await prisma.announcement.findMany({
-      where,
-      select: {
-        id: true,
-        titleEn: true,
-        titleGu: true,
-        titleHi: true,
-        contentEn: true,
-        contentGu: true,
-        contentHi: true,
-        targetRole: true,
-        priority: true,
-        publishedAt: true,
-        createdAt: true,
-      },
-      orderBy: { publishedAt: 'desc' },
-      take: 50,
-    });
+    const filter = { deletedAt: null };
+    if (targetRole) filter.targetRole = { $in: ['ALL', targetRole] };
+
+    const docs = await Announcement.find(filter)
+      .select('titleEn titleGu titleHi contentEn contentGu contentHi targetRole priority publishedAt createdAt')
+      .sort({ publishedAt: -1 })
+      .limit(50)
+      .lean();
+
+    const circulars = docs.map((d) => ({
+      ...d,
+      id: d._id.toString(),
+      _id: undefined,
+    }));
 
     setCache(cacheKey, circulars, 30 * 1000);
     res.setHeader('X-Cache', 'MISS');
@@ -274,15 +303,13 @@ const getAnnouncements = async (req, res, next) => {
 const broadcastAnnouncement = async (req, res, next) => {
   try {
     const { title, content, targetRole, priority, sendSMSAlert } = req.body;
-    const circular = await prisma.announcement.create({
-      data: {
-        titleEn: title || 'Untitled Announcement',
-        contentEn: content || 'No content provided.',
-        targetRole: targetRole || 'ALL',
-        priority: priority || 'NORMAL',
-        publishedAt: new Date(),
-        authorId: req.user.id,
-      },
+    const circularDoc = await Announcement.create({
+      titleEn: title || 'Untitled Announcement',
+      contentEn: content || 'No content provided.',
+      targetRole: targetRole || 'ALL',
+      priority: priority || 'NORMAL',
+      publishedAt: new Date(),
+      authorId: req.user.id,
     });
 
     invalidatePrefix('crm:announcements:');
@@ -291,7 +318,11 @@ const broadcastAnnouncement = async (req, res, next) => {
       await sendSMS('ALL_REGISTERED_CONTACTS', `DJMHS High School Notice: ${title}. Please visit your institution web portal for full circular details.`);
     }
 
-    res.status(201).json({ success: true, message: `Circular "${title}" broadcasted successfully across institutional portals.`, data: circular });
+    res.status(201).json({
+      success: true,
+      message: `Circular "${title}" broadcasted successfully across institutional portals.`,
+      data: circularDoc.toJSON(),
+    });
   } catch (err) {
     next(err);
   }

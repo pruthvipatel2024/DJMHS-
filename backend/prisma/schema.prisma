@@ -67,7 +67,6 @@ model User {
   resetOtpExpiry      DateTime?
   sessions            Session[]
   auditLogs           AuditLog[]     @relation("UserAuditLogs")
-  notifications       Notification[]
   staffProfile        Staff?
   studentProfile      Student?
   parentProfile       Parent?
@@ -656,39 +655,10 @@ model FeePayment {
 // 7. COMMUNICATIONS, LEADS (CRM) & SUPPORT HELP DESK
 // ----------------------------------------------------------------------
 
-enum TargetRole {
-  ALL
-  ADMIN
-  TEACHER
-  STUDENT
-  PARENT
-}
-
 enum PriorityLevel {
   NORMAL
   HIGH
   URGENT
-}
-
-model Announcement {
-  id          String        @id @default(uuid())
-  titleEn     String        @default("Untitled Announcement")
-  titleGu     String?
-  titleHi     String?
-  contentEn   String        @default("No content provided.") @db.Text
-  contentGu   String?       @db.Text
-  contentHi   String?       @db.Text
-  authorId    String
-  targetRole  TargetRole    @default(ALL)
-  priority    PriorityLevel @default(NORMAL)
-  publishedAt DateTime      @default(now())
-  expiresAt   DateTime?
-  createdAt   DateTime      @default(now())
-  updatedAt   DateTime      @updatedAt
-  deletedAt   DateTime?
-
-  @@index([targetRole])
-  @@index([deletedAt, createdAt])
 }
 
 enum ComplaintCategory {
@@ -805,27 +775,6 @@ model Document {
   deletedAt    DateTime?
 
   @@index([ownerType, ownerId])
-}
-
-enum NotificationChannel {
-  IN_APP
-  SMS
-  EMAIL
-}
-
-model Notification {
-  id          String              @id @default(uuid())
-  recipientId String
-  recipient   User                @relation(fields: [recipientId], references: [id], onDelete: Cascade)
-  title       String
-  message     String              @db.Text
-  channel     NotificationChannel @default(IN_APP)
-  isRead      Boolean             @default(false)
-  sentAt      DateTime            @default(now())
-  createdAt   DateTime            @default(now())
-
-  @@index([recipientId, isRead])
-  @@index([recipientId, createdAt])
 }
 
 model Setting {

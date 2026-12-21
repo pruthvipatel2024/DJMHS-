@@ -1,36 +1,37 @@
 const prisma = require('../config/db');
+const { mongoose } = require('../config/mongo');
+const Notification = require('../models/mongo/Notification.model');
+
+const isMongoReady = () => mongoose.connection.readyState === 1;
 
 /**
- * Get all notifications for the authenticated user
+ * Get all notifications for the authenticated user (stored in MongoDB)
  */
 const getNotifications = async (req, res, next) => {
   try {
     const userId = req.user.id;
+    if (!isMongoReady()) {
+      return res.status(200).json({ success: true, data: [], unreadCount: 0 });
+    }
 
     const [notifications, unreadCount] = await Promise.all([
-      prisma.notification.findMany({
-        where: { recipientId: userId },
-        select: {
-          id: true,
-          recipientId: true,
-          title: true,
-          message: true,
-          channel: true,
-          isRead: true,
-          sentAt: true,
-          createdAt: true,
-        },
-        orderBy: { createdAt: 'desc' },
-        take: 30,
-      }),
-      prisma.notification.count({
-        where: { recipientId: userId, isRead: false },
-      }),
+      Notification.find({ recipientId: userId })
+        .select('recipientId title message channel isRead sentAt createdAt')
+        .sort({ createdAt: -1 })
+        .limit(30)
+        .lean(),
+      Notification.countDocuments({ recipientId: userId, isRead: false }),
     ]);
+
+    const formatted = notifications.map((n) => ({
+      ...n,
+      id: n._id.toString(),
+      _id: undefined,
+    }));
 
     res.status(200).json({
       success: true,
-      data: notifications,
+      data: formatted,
       unreadCount,
     });
   } catch (err) {
@@ -39,43 +40,44 @@ const getNotifications = async (req, res, next) => {
 };
 
 /**
- * Mark a single notification as read
+ * Mark a single notification as read (MongoDB)
  */
 const markAsRead = async (req, res, next) => {
   try {
     const { id } = req.params;
     const userId = req.user.id;
-
-    const notification = await prisma.notification.findFirst({
-      where: { id, recipientId: userId },
-    });
-
-    if (!notification) {
+    if (!isMongoReady() || !mongoose.Types.ObjectId.isValid(id)) {
       return res.status(404).json({ success: false, error: 'Notification not found' });
     }
 
-    const updated = await prisma.notification.update({
-      where: { id },
-      data: { isRead: true },
-    });
+    const updated = await Notification.findOneAndUpdate(
+      { _id: id, recipientId: userId },
+      { $set: { isRead: true } },
+      { new: true }
+    );
 
-    res.status(200).json({ success: true, data: updated });
+    if (!updated) {
+      return res.status(404).json({ success: false, error: 'Notification not found' });
+    }
+
+    res.status(200).json({ success: true, data: updated.toJSON() });
   } catch (err) {
     next(err);
   }
 };
 
 /**
- * Mark all unread notifications for the user as read
+ * Mark all unread notifications for the user as read (MongoDB)
  */
 const markAllAsRead = async (req, res, next) => {
   try {
     const userId = req.user.id;
-
-    await prisma.notification.updateMany({
-      where: { recipientId: userId, isRead: false },
-      data: { isRead: true },
-    });
+    if (isMongoReady()) {
+      await Notification.updateMany(
+        { recipientId: userId, isRead: false },
+        { $set: { isRead: true } }
+      );
+    }
 
     res.status(200).json({ success: true, message: 'All notifications marked as read.' });
   } catch (err) {
@@ -84,16 +86,15 @@ const markAllAsRead = async (req, res, next) => {
 };
 
 /**
- * Delete a single notification
+ * Delete a single notification (MongoDB)
  */
 const deleteNotification = async (req, res, next) => {
   try {
     const { id } = req.params;
     const userId = req.user.id;
-
-    await prisma.notification.deleteMany({
-      where: { id, recipientId: userId },
-    });
+    if (isMongoReady() && mongoose.Types.ObjectId.isValid(id)) {
+      await Notification.deleteOne({ _id: id, recipientId: userId });
+    }
 
     res.status(200).json({ success: true, message: 'Notification removed.' });
   } catch (err) {
@@ -102,7 +103,7 @@ const deleteNotification = async (req, res, next) => {
 };
 
 /**
- * Admin: Create / Broadcast an in-app notification to users or roles
+ * Admin: Create / Broadcast an in-app notification to PostgreSQL users, stored in MongoDB
  */
 const broadcastNotification = async (req, res, next) => {
   try {
@@ -128,22 +129,22 @@ const broadcastNotification = async (req, res, next) => {
       recipientIds = targetUsers.map((u) => u.id);
     }
 
-    if (recipientIds.length > 0) {
-      await prisma.notification.createMany({
-        data: recipientIds.map((rId) => ({
+    if (recipientIds.length > 0 && isMongoReady()) {
+      await Notification.insertMany(
+        recipientIds.map((rId) => ({
           recipientId: rId,
           title,
           message,
           channel: 'IN_APP',
           isRead: false,
           sentAt: new Date(),
-        })),
-      });
+        }))
+      );
     }
 
     res.status(201).json({
       success: true,
-      message: `Notification dispatched to ${recipientIds.length} recipient(s).`,
+      message: `Notification broadcasted to ${recipientIds.length} recipient(s).`,
       count: recipientIds.length,
     });
   } catch (err) {

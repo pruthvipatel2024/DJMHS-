@@ -1,20 +1,29 @@
 import React, { useState, useEffect } from 'react';
-import { UserPlus, CheckCircle2, ArrowRight, Phone, Mail, FileSpreadsheet } from 'lucide-react';
+import { UserPlus, CheckCircle2, ArrowRight, Phone, Mail, Calendar, MessageSquare, AlertCircle } from 'lucide-react';
 import DataTable, { Column } from '../../components/DataTable/DataTable';
 import api, { isAbortError } from '../../services/api';
-import { useNavigate } from 'react-router-dom';
 import LoadingSkeleton from '../../components/States/LoadingSkeleton';
+import Modal from '../../components/Modal/Modal';
 import { useTranslation } from 'react-i18next';
-
 import CrmService from '../../services/crm.service';
+import { formatDate } from '../../utils/date.utils';
 
 const InquiriesPage: React.FC = () => {
   const { t } = useTranslation();
-  const navigate = useNavigate();
   const [inquiries, setInquiries] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [showModal, setShowModal] = useState(false);
+
+  const [formData, setFormData] = useState({
+    studentName: '',
+    parentName: '',
+    phone: '',
+    email: '',
+    notes: '',
+  });
+  const [submitting, setSubmitting] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
 
   const fetchLeads = async (signal?: AbortSignal) => {
     setLoading(true);
@@ -47,6 +56,34 @@ const InquiriesPage: React.FC = () => {
     setTimeout(() => setToastMsg(null), 5000);
   };
 
+  const handleCreateManualInquiry = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!formData.studentName.trim() || !formData.phone.trim()) {
+      setFormError('Student/visitor name and 10-digit phone number are required.');
+      return;
+    }
+    setSubmitting(true);
+    setFormError(null);
+    try {
+      await CrmService.createInquiry({
+        studentName: formData.studentName.trim(),
+        parentName: (formData.parentName || formData.studentName).trim(),
+        phone: formData.phone.trim(),
+        email: formData.email.trim() || undefined,
+        notes: formData.notes.trim() || 'Walk-in / Phone Office Inquiry',
+      });
+      setShowModal(false);
+      setFormData({ studentName: '', parentName: '', phone: '', email: '', notes: '' });
+      setToastMsg('New admission inquiry logged successfully.');
+      fetchLeads();
+      setTimeout(() => setToastMsg(null), 5000);
+    } catch (err: any) {
+      setFormError(err.response?.data?.message || 'Failed to log admission inquiry.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   const handleExportExcel = async () => {
     try {
       const blob = await CrmService.exportExcel();
@@ -68,9 +105,20 @@ const InquiriesPage: React.FC = () => {
     {
       header: t('prospective_pupil_name'),
       accessor: (row) => (
-        <div className="space-y-0.5">
-          <div className="font-extrabold text-slate-900 text-sm">{row.studentName}</div>
-          <div className="text-[11px] text-primary-600 font-bold">Target: {row.standard?.name || 'Standard 09'}</div>
+        <div className="space-y-1">
+          <div className="flex items-center gap-2 flex-wrap">
+            <span className="font-extrabold text-slate-900 text-sm">{row.studentName}</span>
+            {row.inquiryNo && (
+              <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-mono font-bold text-[10px] border border-slate-200">
+                {row.inquiryNo}
+              </span>
+            )}
+          </div>
+          {row.createdAt && (
+            <div className="text-[11px] text-slate-400 font-semibold flex items-center gap-1">
+              <Calendar className="w-3 h-3" /> {formatDate(row.createdAt)}
+            </div>
+          )}
         </div>
       ),
       sortable: true,
@@ -79,34 +127,49 @@ const InquiriesPage: React.FC = () => {
     {
       header: t('guardian_mobile'),
       accessor: (row) => (
-        <div>
+        <div className="space-y-0.5">
           <div className="font-extrabold text-slate-800 text-xs">{row.parentName}</div>
-          <div className="font-mono text-[11px] text-slate-500 flex items-center gap-1"><Phone className="w-3 h-3 text-primary-600" /> {row.phone}</div>
+          <div className="font-mono text-[11px] text-slate-500 flex items-center gap-1">
+            <Phone className="w-3 h-3 text-primary-600" /> {row.phone}
+          </div>
+          {row.email && (
+            <div className="text-[11px] text-slate-500 flex items-center gap-1">
+              <Mail className="w-3 h-3 text-slate-400" /> {row.email}
+            </div>
+          )}
         </div>
       ),
     },
     {
-      header: t('previous_school'),
-      accessor: (row) => <span className="text-xs font-semibold text-slate-600">{row.previousSchool || 'Local High School'}</span>,
+      header: 'Inquiry Message / Notes',
+      accessor: (row) => (
+        <div className="text-xs font-medium text-slate-600 max-w-xs line-clamp-2 flex items-start gap-1.5" title={row.notes || ''}>
+          <MessageSquare className="w-3.5 h-3.5 text-slate-400 shrink-0 mt-0.5" />
+          <span>{row.notes || 'Website Public Admission Enquiry'}</span>
+        </div>
+      ),
     },
     {
       header: t('pipeline_status'),
       accessor: (row) => {
-        if (row.status === 'ADMITTED') return <span className="px-2.5 py-1 rounded bg-emerald-100 text-emerald-800 font-extrabold text-[11px]">ADMITTED / ONBOARDED</span>;
-        return <span className="px-2.5 py-1 rounded bg-amber-100 text-amber-900 font-extrabold text-[11px]">NEW PROSPECTIVE LEAD</span>;
+        if (row.status === 'CONVERTED' || row.status === 'ADMITTED') {
+          return <span className="px-2.5 py-1 rounded bg-emerald-100 text-emerald-800 font-extrabold text-[11px]">CONVERTED / ADMITTED</span>;
+        }
+        return <span className="px-2.5 py-1 rounded bg-amber-100 text-amber-900 font-extrabold text-[11px]">{row.status || 'NEW'}</span>;
       },
       sortable: true,
+      sortKey: 'status',
     },
     {
       header: t('conversion_action'),
       accessor: (row) => {
-        if (row.status === 'ADMITTED') {
+        if (row.status === 'CONVERTED' || row.status === 'ADMITTED') {
           return <span className="text-slate-400 font-bold text-xs italic">Converted to General Register</span>;
         }
         return (
           <button
             onClick={() => handleConvert(row)}
-            className="px-4 py-2 rounded-xl bg-primary-600 hover:bg-primary-700 text-white font-extrabold text-xs shadow-md shadow-primary-600/30 transition flex items-center gap-1.5"
+            className="px-4 py-2 rounded-xl bg-primary-600 hover:bg-primary-700 text-white font-extrabold text-xs shadow-md shadow-primary-600/30 transition flex items-center gap-1.5 cursor-pointer"
           >
             <span>{t('convert_to_admission')}</span>
             <ArrowRight className="w-3.5 h-3.5" />
@@ -120,7 +183,6 @@ const InquiriesPage: React.FC = () => {
 
   return (
     <div className="space-y-6 animate-in fade-in duration-300">
-      
       {toastMsg && (
         <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-bold flex items-center gap-2 shadow-xs">
           <CheckCircle2 className="w-5 h-5 text-emerald-600 flex-shrink-0" /> {toastMsg}
@@ -138,8 +200,11 @@ const InquiriesPage: React.FC = () => {
         </div>
 
         <button
-          onClick={() => alert('Opening Manual Lead Capture Modal...')}
-          className="px-5 py-2.5 rounded-xl bg-primary-600 hover:bg-primary-700 text-white font-bold text-xs shadow-md shadow-primary-600/30 transition flex items-center gap-2 self-end md:self-auto"
+          onClick={() => {
+            setFormError(null);
+            setShowModal(true);
+          }}
+          className="px-5 py-2.5 rounded-xl bg-primary-600 hover:bg-primary-700 text-white font-bold text-xs shadow-md shadow-primary-600/30 transition flex items-center gap-2 self-end md:self-auto cursor-pointer"
         >
           <UserPlus className="w-4 h-4" /> {t('log_new_inquiry')}
         </button>
@@ -154,6 +219,100 @@ const InquiriesPage: React.FC = () => {
         searchPlaceholder={t('search_inquiry_placeholder')}
       />
 
+      {showModal && (
+        <Modal
+          isOpen={showModal}
+          onClose={() => setShowModal(false)}
+          title="Log New Admission Inquiry"
+          subtitle="Record a walk-in or telephone admission enquiry directly into the CRM pipeline"
+          maxWidth="lg"
+        >
+          <form onSubmit={handleCreateManualInquiry} className="space-y-4">
+            {formError && (
+              <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-800 text-xs font-bold flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 text-red-600 shrink-0" />
+                <span>{formError}</span>
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-bold text-slate-700 uppercase mb-1">Student Name *</label>
+                <input
+                  type="text"
+                  required
+                  value={formData.studentName}
+                  onChange={(e) => setFormData({ ...formData, studentName: e.target.value })}
+                  placeholder="Prospective student name"
+                  className="w-full p-2.5 border border-slate-300 rounded-xl text-sm font-semibold"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-700 uppercase mb-1">Parent / Guardian Name</label>
+                <input
+                  type="text"
+                  value={formData.parentName}
+                  onChange={(e) => setFormData({ ...formData, parentName: e.target.value })}
+                  placeholder="Guardian full name"
+                  className="w-full p-2.5 border border-slate-300 rounded-xl text-sm font-semibold"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-bold text-slate-700 uppercase mb-1">Contact Phone *</label>
+                <input
+                  type="tel"
+                  required
+                  value={formData.phone}
+                  onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
+                  placeholder="10-digit mobile number"
+                  className="w-full p-2.5 border border-slate-300 rounded-xl text-sm font-semibold"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-700 uppercase mb-1">Email (Optional)</label>
+                <input
+                  type="email"
+                  value={formData.email}
+                  onChange={(e) => setFormData({ ...formData, email: e.target.value })}
+                  placeholder="parent@example.com"
+                  className="w-full p-2.5 border border-slate-300 rounded-xl text-sm font-semibold"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-slate-700 uppercase mb-1">Inquiry Notes</label>
+              <textarea
+                rows={3}
+                value={formData.notes}
+                onChange={(e) => setFormData({ ...formData, notes: e.target.value })}
+                placeholder="Standard interested in, previous school, or questions..."
+                className="w-full p-2.5 border border-slate-300 rounded-xl text-sm font-semibold resize-none"
+              />
+            </div>
+
+            <div className="flex justify-end gap-3 pt-3 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => setShowModal(false)}
+                className="px-4 py-2 rounded-xl border border-slate-300 text-xs font-bold"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={submitting}
+                className="px-5 py-2.5 rounded-xl bg-primary-600 hover:bg-primary-700 text-white text-xs font-extrabold disabled:opacity-50 cursor-pointer"
+              >
+                {submitting ? 'Saving...' : 'Save Inquiry'}
+              </button>
+            </div>
+          </form>
+        </Modal>
+      )}
     </div>
   );
 };

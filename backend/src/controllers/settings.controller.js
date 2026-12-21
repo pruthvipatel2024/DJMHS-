@@ -1,4 +1,6 @@
 const prisma = require('../config/db');
+const { mongoose } = require('../config/mongo');
+const Announcement = require('../models/mongo/Announcement.model');
 const { exportMultiSheetExcel } = require('../services/excel.service');
 const { clearDashboardCache } = require('./dashboard.controller');
 const { getCache, setCache, invalidatePrefix } = require('../utils/cache');
@@ -872,7 +874,9 @@ const downloadJsonBackup = async (req, res, next) => {
       }),
       prisma.admissionInquiry.findMany({ where: { deletedAt: null } }),
       prisma.complaint.findMany({ include: { assignedToStaff: true } }),
-      prisma.announcement.findMany({ orderBy: { createdAt: 'desc' } }),
+      mongoose.connection.readyState === 1
+        ? Announcement.find({ deletedAt: null }).sort({ createdAt: -1 }).lean().then((docs) => docs.map((d) => ({ ...d, id: d._id.toString(), _id: undefined })))
+        : Promise.resolve([]),
       prisma.auditLog.findMany({ take: 1000, orderBy: { createdAt: 'desc' } }),
     ]);
 
@@ -1018,7 +1022,9 @@ const downloadExcelBackup = async (req, res, next) => {
       }),
       prisma.admissionInquiry.findMany({ where: { deletedAt: null }, orderBy: { createdAt: 'desc' } }),
       prisma.complaint.findMany({ include: { assignedToStaff: true }, orderBy: { createdAt: 'desc' } }),
-      prisma.announcement.findMany({ orderBy: { createdAt: 'desc' } }),
+      mongoose.connection.readyState === 1
+        ? Announcement.find({ deletedAt: null }).sort({ createdAt: -1 }).lean().then((docs) => docs.map((d) => ({ ...d, id: d._id.toString(), _id: undefined })))
+        : Promise.resolve([]),
     ]);
 
     const sheets = [];
