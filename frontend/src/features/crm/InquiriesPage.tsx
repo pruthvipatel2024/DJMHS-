@@ -1,9 +1,10 @@
-import React, { useState, useEffect } from 'react';
-import { UserPlus, CheckCircle2, ArrowRight, Phone, Mail, Calendar, MessageSquare, AlertCircle } from 'lucide-react';
+import React, { useState, useEffect, useMemo } from 'react';
+import { UserPlus, CheckCircle2, ArrowRight, Phone, Mail, Calendar, MessageSquare, AlertCircle, Clock, XCircle } from 'lucide-react';
 import DataTable, { Column } from '../../components/DataTable/DataTable';
-import api, { isAbortError } from '../../services/api';
+import { isAbortError } from '../../services/api';
 import LoadingSkeleton from '../../components/States/LoadingSkeleton';
 import Modal from '../../components/Modal/Modal';
+import StudentFormModal from '../students/StudentFormModal';
 import { useTranslation } from 'react-i18next';
 import CrmService from '../../services/crm.service';
 import { formatDate } from '../../utils/date.utils';
@@ -14,6 +15,8 @@ const InquiriesPage: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [showModal, setShowModal] = useState(false);
+  const [admittingInquiry, setAdmittingInquiry] = useState<any | null>(null);
+  const [updatingId, setUpdatingId] = useState<string | null>(null);
 
   const [formData, setFormData] = useState({
     studentName: '',
@@ -45,15 +48,76 @@ const InquiriesPage: React.FC = () => {
     return () => controller.abort();
   }, []);
 
-  const handleConvert = async (item: any) => {
+  const showToast = (msg: string) => {
+    setToastMsg(msg);
+    setTimeout(() => setToastMsg(null), 5000);
+  };
+
+  const handleOpenAdmitForm = (item: any) => {
+    setAdmittingInquiry(item);
+  };
+
+  const admissionPrefill = useMemo(() => {
+    if (!admittingInquiry) return null;
+    const studentParts = String(admittingInquiry.studentName || admittingInquiry.applicantName || '')
+      .trim()
+      .split(/\s+/)
+      .filter(Boolean);
+    const parentParts = String(admittingInquiry.parentName || '')
+      .trim()
+      .split(/\s+/)
+      .filter(Boolean);
+    const cleanPhone = String(admittingInquiry.phone || '')
+      .replace(/\D/g, '')
+      .slice(-10);
+
+    return {
+      firstName: studentParts[0] || '',
+      lastName: studentParts.length > 1 ? studentParts.slice(1).join(' ') : '',
+      emergencyContact: cleanPhone,
+      parent: {
+        firstName: parentParts[0] || '',
+        lastName: parentParts.length > 1 ? parentParts.slice(1).join(' ') : '',
+        phone: cleanPhone,
+        email: admittingInquiry.email || '',
+        relationship: 'Father',
+      },
+    };
+  }, [admittingInquiry]);
+
+  const handleStudentAdmitted = async (createdStudent: any) => {
+    if (!admittingInquiry) return;
+    const targetInquiry = admittingInquiry;
+    setAdmittingInquiry(null);
     try {
-      await api.post(`/crm/inquiries/${item.id}/convert`, { divisionId: 'div_09a' });
-      setToastMsg(`Lead ${item.studentName} converted! Transferred pupil details into active Student Onboarding Admission Queue.`);
+      await CrmService.convertInquiry(targetInquiry.id, {
+        convertedStudentId: createdStudent?.id,
+      });
+      showToast(
+        `${targetInquiry.studentName || 'Student'} admitted to the General Register and inquiry ${targetInquiry.inquiryNo || ''} marked as Converted.`
+      );
     } catch (e: any) {
-      setToastMsg(e.response?.data?.message || 'Failed to convert prospective inquiry to student admission queue.');
+      showToast(
+        e.response?.data?.message ||
+          'Student was created, but failed to update inquiry status automatically.'
+      );
     }
     fetchLeads();
-    setTimeout(() => setToastMsg(null), 5000);
+  };
+
+  const handleStatusChange = async (item: any, nextStatus: 'WAITING' | 'DECLINED') => {
+    setUpdatingId(item.id);
+    try {
+      await CrmService.updateInquiryStatus(item.id, nextStatus);
+      showToast(
+        `Inquiry ${item.inquiryNo || item.studentName} marked as ${nextStatus === 'WAITING' ? 'Waiting' : 'Declined'}.`
+      );
+      fetchLeads();
+    } catch (e: any) {
+      showToast(e.response?.data?.message || 'Failed to update inquiry status.');
+    } finally {
+      setUpdatingId(null);
+    }
   };
 
   const handleCreateManualInquiry = async (e: React.FormEvent) => {
@@ -155,7 +219,13 @@ const InquiriesPage: React.FC = () => {
         if (row.status === 'CONVERTED' || row.status === 'ADMITTED') {
           return <span className="px-2.5 py-1 rounded bg-emerald-100 text-emerald-800 font-extrabold text-[11px]">CONVERTED / ADMITTED</span>;
         }
-        return <span className="px-2.5 py-1 rounded bg-amber-100 text-amber-900 font-extrabold text-[11px]">{row.status || 'NEW'}</span>;
+        if (row.status === 'CONTACTED' || row.status === 'WAITING' || row.status === 'VISITED') {
+          return <span className="px-2.5 py-1 rounded bg-amber-100 text-amber-900 font-extrabold text-[11px]">WAITING</span>;
+        }
+        if (row.status === 'LOST' || row.status === 'DECLINED' || row.status === 'REJECTED') {
+          return <span className="px-2.5 py-1 rounded bg-rose-100 text-rose-800 font-extrabold text-[11px]">DECLINED</span>;
+        }
+        return <span className="px-2.5 py-1 rounded bg-sky-100 text-sky-900 font-extrabold text-[11px]">{row.status || 'NEW'}</span>;
       },
       sortable: true,
       sortKey: 'status',
@@ -164,16 +234,51 @@ const InquiriesPage: React.FC = () => {
       header: t('conversion_action'),
       accessor: (row) => {
         if (row.status === 'CONVERTED' || row.status === 'ADMITTED') {
-          return <span className="text-slate-400 font-bold text-xs italic">Converted to General Register</span>;
+          return <span className="text-emerald-700 font-bold text-xs italic">Admitted to General Register</span>;
         }
+        const isWaiting = row.status === 'CONTACTED' || row.status === 'WAITING' || row.status === 'VISITED';
+        const isDeclined = row.status === 'LOST' || row.status === 'DECLINED' || row.status === 'REJECTED';
+        const isBusy = updatingId === row.id;
+
         return (
-          <button
-            onClick={() => handleConvert(row)}
-            className="px-4 py-2 rounded-xl bg-primary-600 hover:bg-primary-700 text-white font-extrabold text-xs shadow-md shadow-primary-600/30 transition flex items-center gap-1.5 cursor-pointer"
-          >
-            <span>{t('convert_to_admission')}</span>
-            <ArrowRight className="w-3.5 h-3.5" />
-          </button>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              disabled={isBusy}
+              onClick={() => handleOpenAdmitForm(row)}
+              className="px-3 py-1.5 rounded-lg bg-primary-600 hover:bg-primary-700 text-white font-extrabold text-xs shadow-sm shadow-primary-600/20 transition flex items-center gap-1 cursor-pointer disabled:opacity-50"
+              title="Open Student Admission Form pre-filled with this inquiry"
+            >
+              <span>Admit</span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              disabled={isBusy || isWaiting}
+              onClick={() => handleStatusChange(row, 'WAITING')}
+              className={`px-2.5 py-1.5 rounded-lg font-bold text-xs transition flex items-center gap-1 cursor-pointer border ${
+                isWaiting
+                  ? 'bg-amber-100 text-amber-800 border-amber-300 cursor-default'
+                  : 'bg-amber-50 hover:bg-amber-100 text-amber-800 border-amber-200 disabled:opacity-50'
+              }`}
+            >
+              <Clock className="w-3.5 h-3.5" />
+              <span>Waiting</span>
+            </button>
+            <button
+              type="button"
+              disabled={isBusy || isDeclined}
+              onClick={() => handleStatusChange(row, 'DECLINED')}
+              className={`px-2.5 py-1.5 rounded-lg font-bold text-xs transition flex items-center gap-1 cursor-pointer border ${
+                isDeclined
+                  ? 'bg-rose-100 text-rose-800 border-rose-300 cursor-default'
+                  : 'bg-rose-50 hover:bg-rose-100 text-rose-700 border-rose-200 disabled:opacity-50'
+              }`}
+            >
+              <XCircle className="w-3.5 h-3.5" />
+              <span>Declined</span>
+            </button>
+          </div>
         );
       },
     },
@@ -312,6 +417,14 @@ const InquiriesPage: React.FC = () => {
             </div>
           </form>
         </Modal>
+      )}
+      {admittingInquiry && (
+        <StudentFormModal
+          isOpen={Boolean(admittingInquiry)}
+          onClose={() => setAdmittingInquiry(null)}
+          onSuccess={handleStudentAdmitted}
+          prefillData={admissionPrefill}
+        />
       )}
     </div>
   );

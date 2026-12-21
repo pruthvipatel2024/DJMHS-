@@ -182,15 +182,65 @@ const createInquiry = async (req, res, next) => {
   }
 };
 
+const updateInquiryStatus = async (req, res, next) => {
+  try {
+    const { id } = req.params;
+    const { status, notes } = req.body || {};
+
+    const statusMap = {
+      NEW: 'NEW',
+      WAITING: 'CONTACTED',
+      CONTACTED: 'CONTACTED',
+      VISITED: 'VISITED',
+      DECLINED: 'LOST',
+      LOST: 'LOST',
+    };
+
+    const normalized = String(status || '').trim().toUpperCase();
+    const mappedStatus = statusMap[normalized];
+    if (!mappedStatus) {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid inquiry status. Allowed values: NEW, WAITING, DECLINED, CONTACTED, VISITED, LOST.',
+      });
+    }
+
+    const inquiry = await prisma.admissionInquiry.findUnique({ where: { id } });
+    if (!inquiry) {
+      return res.status(404).json({ success: false, message: 'Admission inquiry not found.' });
+    }
+
+    const updated = await prisma.admissionInquiry.update({
+      where: { id },
+      data: {
+        status: mappedStatus,
+        ...(notes !== undefined ? { notes: String(notes).trim() } : {}),
+      },
+    });
+
+    res.status(200).json({
+      success: true,
+      message: `Inquiry status updated to ${normalized}.`,
+      data: updated,
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
 const convertInquiryToStudent = async (req, res, next) => {
   try {
     const { id } = req.params;
+    const { convertedStudentId } = req.body || {};
     const inquiry = await prisma.admissionInquiry.findUnique({ where: { id } });
     if (!inquiry) return res.status(404).json({ success: false, error: 'Not found' });
 
     const updated = await prisma.admissionInquiry.update({
       where: { id },
-      data: { status: 'CONVERTED' },
+      data: {
+        status: 'CONVERTED',
+        ...(convertedStudentId ? { convertedStudentId } : {}),
+      },
     });
 
     res.status(200).json({
@@ -390,6 +440,7 @@ const exportInquiriesToExcel = async (req, res, next) => {
 module.exports = {
   getInquiries,
   createInquiry,
+  updateInquiryStatus,
   convertInquiryToStudent,
   getComplaints,
   createComplaint,

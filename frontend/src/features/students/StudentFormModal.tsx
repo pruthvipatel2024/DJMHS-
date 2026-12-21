@@ -112,6 +112,7 @@ interface StudentFormModalProps {
   onClose: () => void;
   onSuccess: (data: any) => void;
   initialData?: any | null;
+  prefillData?: any | null;
   defaultStandardId?: string;
   defaultDivisionId?: string;
 }
@@ -121,6 +122,7 @@ const StudentFormModal: React.FC<StudentFormModalProps> = ({
   onClose,
   onSuccess,
   initialData,
+  prefillData,
   defaultStandardId,
   defaultDivisionId,
 }) => {
@@ -271,6 +273,12 @@ const StudentFormModal: React.FC<StudentFormModalProps> = ({
     setDraftRestored(false);
     if (initialData) {
       populateFields(initialData);
+    } else if (prefillData) {
+      setPhotoPreview(null);
+      setPhotoFile(null);
+      setServerError(null);
+      setDraftRestored(false);
+      populateFields(prefillData);
     } else {
       reset({
         firstName: '',
@@ -304,7 +312,13 @@ const StudentFormModal: React.FC<StudentFormModalProps> = ({
         reset(savedEditDraft);
         setDraftRestored(true);
         if (savedEditDraft.photoUrl) setPhotoPreview(savedEditDraft.photoUrl);
-      } else {
+      } else if (prefillData) {
+      setPhotoPreview(null);
+      setPhotoFile(null);
+      setServerError(null);
+      setDraftRestored(false);
+      populateFields(prefillData);
+    } else {
         setDraftRestored(false);
         populateFields(initialData);
 
@@ -321,6 +335,12 @@ const StudentFormModal: React.FC<StudentFormModalProps> = ({
             .finally(() => setLoadingDetails(false));
         }
       }
+    } else if (prefillData) {
+      setPhotoPreview(null);
+      setPhotoFile(null);
+      setServerError(null);
+      setDraftRestored(false);
+      populateFields(prefillData);
     } else {
       setPhotoPreview(null);
       setPhotoFile(null);
@@ -354,17 +374,17 @@ const StudentFormModal: React.FC<StudentFormModalProps> = ({
         relationship: 'Father',
       });
     }
-  }, [isOpen, initialData, defaultDivisionId, reset]);
+  }, [isOpen, initialData, prefillData, defaultDivisionId, reset]);
 
   // Synchronize division selection when standards finish loading
   useEffect(() => {
     if (standards.length > 0) {
-      const targetDivId = initialData?.divisionId || initialData?.division?.id || defaultDivisionId;
+      const targetDivId = initialData?.divisionId || initialData?.division?.id || prefillData?.divisionId || defaultDivisionId;
       if (targetDivId) {
         setValue('divisionId', targetDivId, { shouldValidate: true });
       }
     }
-  }, [standards, initialData, defaultDivisionId, setValue]);
+  }, [standards, initialData, prefillData, defaultDivisionId, setValue]);
 
   const getSelectedDivisionInfo = () => {
     if (!selectedDivisionId) return null;
@@ -467,15 +487,33 @@ const StudentFormModal: React.FC<StudentFormModalProps> = ({
           response = await api.put(`/students/${initialData.id}`, formDataPayload, {
             headers: { 'Content-Type': 'multipart/form-data' },
           });
-        } else {
+        } else if (prefillData) {
+      setPhotoPreview(null);
+      setPhotoFile(null);
+      setServerError(null);
+      setDraftRestored(false);
+      populateFields(prefillData);
+    } else {
           response = await api.post('/students', formDataPayload, {
             headers: { 'Content-Type': 'multipart/form-data' },
           });
         }
-      } else {
+      } else if (prefillData) {
+      setPhotoPreview(null);
+      setPhotoFile(null);
+      setServerError(null);
+      setDraftRestored(false);
+      populateFields(prefillData);
+    } else {
         if (initialData?.id) {
           response = await api.put(`/students/${initialData.id}`, cleanPayload);
-        } else {
+        } else if (prefillData) {
+      setPhotoPreview(null);
+      setPhotoFile(null);
+      setServerError(null);
+      setDraftRestored(false);
+      populateFields(prefillData);
+    } else {
           response = await api.post('/students', cleanPayload);
         }
       }

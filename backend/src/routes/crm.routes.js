@@ -13,6 +13,7 @@ router.use(authenticate);
 // Protected Admission Inquiry management routes
 router.get('/inquiries', authorizeRoles('ADMIN', 'TEACHER'), crmController.getInquiries);
 router.get('/inquiries/export', authorizeRoles('ADMIN', 'TEACHER'), crmController.exportInquiriesToExcel);
+router.patch('/inquiries/:id/status', authorizeRoles('ADMIN', 'TEACHER'), crmController.updateInquiryStatus);
 router.post('/inquiries/:id/convert', authorizeRoles('ADMIN'), crmController.convertInquiryToStudent);
 
 // Complaint Helpdesk routes

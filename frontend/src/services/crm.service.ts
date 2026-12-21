@@ -10,7 +10,7 @@ export interface AdmissionInquiry {
   email?: string;
   seekingStandard?: string;
   previousSchool?: string;
-  status: 'NEW' | 'CONTACTED' | 'SCHEDULED_VISIT' | 'CONVERTED' | 'ADMITTED' | 'REJECTED';
+  status: 'NEW' | 'CONTACTED' | 'VISITED' | 'WAITING' | 'SCHEDULED_VISIT' | 'CONVERTED' | 'ADMITTED' | 'DECLINED' | 'LOST' | 'REJECTED';
   notes?: string;
   createdAt: string;
 }
@@ -58,7 +58,11 @@ export const CrmService = {
     return res.data.data;
   },
   updateInquiryStatus: async (id: string, status: string, notes?: string): Promise<AdmissionInquiry> => {
-    const res = await api.put(`/crm/inquiries/${id}/status`, { status, notes });
+    const res = await api.patch(`/crm/inquiries/${id}/status`, { status, notes });
+    return res.data.data;
+  },
+  convertInquiry: async (id: string, payload?: { convertedStudentId?: string; divisionId?: string }): Promise<any> => {
+    const res = await api.post(`/crm/inquiries/${id}/convert`, payload || {});
     return res.data.data;
   },
   exportExcel: async (params?: { status?: string; search?: string }): Promise<Blob> => {
