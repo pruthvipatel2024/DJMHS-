@@ -24,7 +24,6 @@ import DashboardService from '../../services/dashboard.service';
 import LoadingSkeleton from '../../components/States/LoadingSkeleton';
 import { Link } from 'react-router-dom';
 import { getFullPhotoUrl } from '../../utils/photo.utils';
-import StorageService from '../../utils/storage.utils';
 
 interface TimetableSlot {
   id: string;
@@ -48,10 +47,9 @@ interface WeeklyDaySchedule {
 }
 
 const TeacherDashboard: React.FC = () => {
-  const cachedTeacherData = StorageService.get('sdjm_teacher_dashboard_cache', null);
-  const [data, setData] = useState<any>(cachedTeacherData);
-  const [loading, setLoading] = useState<boolean>(!cachedTeacherData);
-  const [selectedDay, setSelectedDay] = useState<string>(cachedTeacherData?.activeScheduleDay || 'MON');
+  const [data, setData] = useState<any>(null);
+  const [loading, setLoading] = useState<boolean>(true);
+  const [selectedDay, setSelectedDay] = useState<string>('MON');
   const [imageError, setImageError] = useState<boolean>(false);
 
   useEffect(() => {
@@ -61,7 +59,6 @@ const TeacherDashboard: React.FC = () => {
         const teacherData = await DashboardService.getTeacherMetrics(controller.signal);
         if (controller.signal.aborted) return;
         setData(teacherData);
-        StorageService.set('sdjm_teacher_dashboard_cache', teacherData);
         if (teacherData?.activeScheduleDay) {
           setSelectedDay(teacherData.activeScheduleDay);
         } else if (teacherData?.todayDayCode && teacherData.todayDayCode !== 'SUN') {

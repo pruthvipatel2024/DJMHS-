@@ -1,4 +1,7 @@
 import axios, { AxiosError, InternalAxiosRequestConfig, AxiosResponse } from 'axios';
+import { queryClient } from '../lib/queryClient';
+
+let isHandlingUnauthorized = false;
 
 const api = axios.create({
   baseURL: import.meta.env.VITE_API_URL || '/api',
@@ -30,7 +33,9 @@ api.interceptors.response.use(
     // Handle token expired / unauthorized session eviction
     if (status === 401) {
       const isLoginRequest = error.config?.url?.includes('/auth/login');
-      if (!isLoginRequest) {
+      if (!isLoginRequest && !isHandlingUnauthorized) {
+        isHandlingUnauthorized = true;
+        queryClient.clear();
         localStorage.removeItem('sdjm_token');
         localStorage.removeItem('sdjm_user');
         sessionStorage.removeItem('sdjm_token');

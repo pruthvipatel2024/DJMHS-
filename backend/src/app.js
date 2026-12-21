@@ -14,11 +14,15 @@ const apiRoutes = require("./routes");
 
 const app = express();
 app.set("trust proxy", 1);
+app.set("etag", false);
+app.disable("x-powered-by");
 
 // Security HTTP Headers
 app.use(
   helmet({
     crossOriginResourcePolicy: { policy: "cross-origin" }, // Allows serving uploaded document thumbnails
+    frameguard: { action: "deny" },
+    referrerPolicy: { policy: "strict-origin-when-cross-origin" },
   }),
 );
 
@@ -56,19 +60,45 @@ app.use((req, res, next) => {
   next();
 });
 
-// Cross Origin Resource Sharing for local Vite development & production Vercel origins
-app.use(cors({
-  origin: (origin, callback) => {
-    // Allow requests with no origin (like mobile apps or curl)
-    if (!origin) return callback(null, true);
-    
-    // Echo back the requesting origin to satisfy Access-Control-Allow-Credentials
-    return callback(null, origin);
-  },
-  credentials: true,
-  methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-  allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With'],
-}));
+// Cross Origin Resource Sharing — explicit origin whitelist (no wildcard echo with credentials)
+const allowedOrigins = new Set(
+  [
+    config.frontendUrl,
+    process.env.WEBSITE_URL,
+    ...(process.env.CORS_ORIGINS || process.env.ALLOWED_ORIGINS || "")
+      .split(",")
+      .map((o) => o.trim())
+      .filter(Boolean),
+    ...(config.env !== "production"
+      ? [
+          "http://localhost:5173",
+          "http://localhost:5174",
+          "http://127.0.0.1:5173",
+          "http://127.0.0.1:5174",
+        ]
+      : []),
+  ].filter(Boolean),
+);
+
+app.use(
+  cors({
+    origin: (origin, callback) => {
+      // Allow requests with no origin (server-to-server, health checks, curl)
+      if (!origin) return callback(null, true);
+      if (allowedOrigins.has(origin)) {
+        return callback(null, origin);
+      }
+      // Allow Vercel preview/production deployments for this project if configured via *.vercel.app
+      if (/^https:\/\/[a-z0-9-]+(?:-[a-z0-9-]+)*\.vercel\.app$/i.test(origin) && origin.toLowerCase().includes("djmhs")) {
+        return callback(null, origin);
+      }
+      return callback(new Error("Origin not allowed by CORS"));
+    },
+    credentials: true,
+    methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allowedHeaders: ["Content-Type", "Authorization", "X-Requested-With"],
+  }),
+);
 
 // Request parsers & logging
 app.use(express.json({ limit: "10mb" }));
@@ -82,6 +112,15 @@ app.use(
   "/uploads",
   express.static(path.join(__dirname, "..", config.uploadDir || "../uploads")),
 );
+
+// Strict anti-caching headers for all /api routes (prevent disk/proxy/CDN storage of sensitive ERP data)
+app.use("/api", (req, res, next) => {
+  res.set("Cache-Control", "no-store, no-cache, must-revalidate, private");
+  res.set("Pragma", "no-cache");
+  res.set("Expires", "0");
+  res.set("Vary", "Authorization, Origin");
+  next();
+});
 
 // General API rate limiting
 app.use("/api", apiLimiter);

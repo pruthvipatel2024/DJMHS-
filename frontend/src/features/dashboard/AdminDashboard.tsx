@@ -22,14 +22,12 @@ import { getFullPhotoUrl } from '../../utils/photo.utils';
 import { formatDate } from '../../utils/date.utils';
 
 import { useAuth } from '../auth/AuthContext';
-import StorageService from '../../utils/storage.utils';
 
 const AdminDashboard: React.FC = () => {
   const { t } = useTranslation();
   const { user } = useAuth();
-  const cachedDashboard = StorageService.get('sdjm_admin_dashboard_cache', null);
-  const [data, setData] = useState<AdminDashboardData | null>(cachedDashboard);
-  const [loading, setLoading] = useState<boolean>(!cachedDashboard);
+  const [data, setData] = useState<AdminDashboardData | null>(null);
+  const [loading, setLoading] = useState<boolean>(true);
   const [imageError, setImageError] = useState<boolean>(false);
 
   const staff = user?.staffProfile;
@@ -45,7 +43,6 @@ const AdminDashboard: React.FC = () => {
         const dashboardData = await DashboardService.getAdminMetrics(controller.signal);
         if (controller.signal.aborted) return;
         setData(dashboardData);
-        StorageService.set('sdjm_admin_dashboard_cache', dashboardData);
       } catch (err) {
         if (isAbortError(err) || controller.signal.aborted) return;
         if (!data) {

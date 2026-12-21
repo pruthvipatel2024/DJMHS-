@@ -54,7 +54,7 @@ const getNotificationIcon = (title: string, message: string) => {
 };
 
 const NotificationDropdown: React.FC<NotificationDropdownProps> = ({ align = 'right' }) => {
-  const { user } = useAuth();
+  const { user, isAuthenticated } = useAuth();
   const userRole = typeof user?.role === 'string' ? user.role : (user?.role?.name || '');
   const isAdmin = userRole === 'ADMIN';
   const isTeacher = userRole === 'TEACHER';
@@ -80,21 +80,58 @@ const NotificationDropdown: React.FC<NotificationDropdownProps> = ({ align = 'ri
   };
 
   useEffect(() => {
-    let activeController = new AbortController();
-    loadNotifications(activeController.signal);
+    if (!isAuthenticated) {
+      setNotifications([]);
+      setUnreadCount(0);
+      return;
+    }
 
-    // Poll notifications every 60 seconds, aborting any stale in-flight request
-    const interval = setInterval(() => {
+    let stopped = false;
+    let activeController = new AbortController();
+
+    const pollOnce = async () => {
+      if (stopped || document.hidden) return;
       activeController.abort();
       activeController = new AbortController();
-      loadNotifications(activeController.signal);
+      try {
+        const data = await NotificationService.getNotifications(activeController.signal);
+        if (activeController.signal.aborted || stopped) return;
+        setNotifications(data.notifications);
+        setUnreadCount(data.unreadCount);
+      } catch (err: any) {
+        if (isAbortError(err) || activeController.signal.aborted) return;
+        const status = err?.response?.status;
+        if (status === 401 || status === 403) {
+          stopped = true;
+          clearInterval(interval);
+          return;
+        }
+        setNotifications([]);
+        setUnreadCount(0);
+      }
+    };
+
+    pollOnce();
+
+    // Poll notifications every 60s when tab is visible and session is active
+    const interval = setInterval(() => {
+      pollOnce();
     }, 60000);
 
+    const handleVisibilityChange = () => {
+      if (!document.hidden && !stopped) {
+        pollOnce();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
     return () => {
+      stopped = true;
       clearInterval(interval);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
       activeController.abort();
     };
-  }, []);
+  }, [isAuthenticated]);
 
   // Handle click outside to close dropdown
   useEffect(() => {

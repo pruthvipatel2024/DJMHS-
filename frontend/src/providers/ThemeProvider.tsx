@@ -1,4 +1,5 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import api from '../services/api';
 
 interface ThemeContextType {
@@ -9,6 +10,12 @@ interface ThemeContextType {
 
 const ThemeContext = createContext<ThemeContextType | undefined>(undefined);
 
+const FALLBACK_THEME = {
+  primaryColor: '#123E97',
+  secondaryColor: '#0B2D78',
+  accentColor: '#F2B233',
+};
+
 export const useTheme = () => {
   const context = useContext(ThemeContext);
   if (!context) {
@@ -18,37 +25,24 @@ export const useTheme = () => {
 };
 
 export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [theme, setTheme] = useState<any>(null);
-  const [isLoading, setIsLoading] = useState(true);
+  const [themeOverride, setThemeOverride] = useState<any>(null);
 
-  useEffect(() => {
-    // Fetch SchoolProfile on mount
-    const fetchTheme = async () => {
-      try {
-        const res = await api.get('/settings/school-profile');
-        if (res.data && res.data.data) {
-          setTheme(res.data.data);
-          applyThemeVariables(res.data.data);
-        }
-      } catch (error) {
-        console.error('Failed to load school profile theme:', error);
-        // Fallback theme colors
-        applyThemeVariables({
-          primaryColor: '#123E97',
-          secondaryColor: '#0B2D78',
-          accentColor: '#F2B233',
-        });
-      } finally {
-        setIsLoading(false);
-      }
-    };
-    fetchTheme();
-  }, []);
+  const { data: fetchedTheme, isLoading, isError } = useQuery({
+    queryKey: ['school-profile'],
+    queryFn: async ({ signal }) => {
+      const res = await api.get('/settings/school-profile', { signal });
+      return res.data?.data || FALLBACK_THEME;
+    },
+    staleTime: 30 * 60 * 1000, // 30 minutes (non-sensitive public school metadata)
+    gcTime: 30 * 60 * 1000,
+    refetchOnWindowFocus: false,
+  });
+
+  const activeTheme = themeOverride ?? fetchedTheme ?? (isError ? FALLBACK_THEME : null);
 
   const applyThemeVariables = (t: any) => {
+    if (!t) return;
     const root = document.documentElement;
-    // We can compute lighter/darker shades here for the 50-900 scale
-    // For simplicity, we just set the main ones that Tailwind config expects
     if (t.primaryColor) {
       root.style.setProperty('--color-primary-600', t.primaryColor);
     }
@@ -60,8 +54,12 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
   };
 
+  useEffect(() => {
+    applyThemeVariables(activeTheme || FALLBACK_THEME);
+  }, [activeTheme]);
+
   return (
-    <ThemeContext.Provider value={{ theme, setTheme, isLoading }}>
+    <ThemeContext.Provider value={{ theme: activeTheme, setTheme: setThemeOverride, isLoading }}>
       {children}
     </ThemeContext.Provider>
   );

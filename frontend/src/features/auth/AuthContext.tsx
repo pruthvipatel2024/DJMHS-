@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import api from '../../services/api';
 import { User, StudentProfile } from '../../types';
+import { queryClient } from '../../lib/queryClient';
 
 interface AuthContextType {
   user: User | null;
@@ -55,6 +56,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, []);
 
   const login = (newToken: string, loggedInUser: User, rememberMe: boolean) => {
+    queryClient.clear();
     setToken(newToken);
     setUser(loggedInUser);
 
@@ -78,10 +80,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     } catch (err) {
       console.error('Server logout note:', err);
     } finally {
+      queryClient.clear();
       localStorage.removeItem('sdjm_token');
       localStorage.removeItem('sdjm_user');
       sessionStorage.removeItem('sdjm_token');
       sessionStorage.removeItem('sdjm_user');
+      sessionStorage.removeItem('sdjm_admin_dashboard_cache');
+      sessionStorage.removeItem('sdjm_teacher_dashboard_cache');
       setToken(null);
       setUser(null);
       setActiveSibling(null);
