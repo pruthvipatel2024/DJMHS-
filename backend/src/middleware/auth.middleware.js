@@ -14,6 +14,36 @@ const invalidateSessionCache = (token) => {
   }
 };
 
+const isTransientDbError = (err) => {
+  if (!err) return false;
+  const code = String(err.code || '');
+  const msg = String(err.message || err);
+  return (
+    code === 'P1001' ||
+    code === 'P1017' ||
+    msg.includes('P1001') ||
+    msg.includes('P1017') ||
+    msg.includes("Can't reach database server") ||
+    msg.includes('ConnectionReset') ||
+    msg.includes('10054') ||
+    msg.includes('forcibly closed') ||
+    msg.includes('ECONNRESET')
+  );
+};
+
+const findSessionWithRetry = async (queryArgs) => {
+  try {
+    return await prisma.session.findUnique(queryArgs);
+  } catch (err) {
+    if (isTransientDbError(err)) {
+      console.warn('[Auth] Transient PostgreSQL error on session lookup, retrying in 500ms:', err.code || err.message);
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      return await prisma.session.findUnique(queryArgs);
+    }
+    throw err;
+  }
+};
+
 const authenticate = async (req, res, next) => {
   try {
     const authHeader = req.headers.authorization;
@@ -36,8 +66,8 @@ const authenticate = async (req, res, next) => {
     if (cached && now < cached.expiresAt) {
       session = cached.session;
     } else {
-      // 2. Query database and cache the session profile
-      session = await prisma.session.findUnique({
+      // 2. Query database (with transient-error retry) and cache the session profile
+      session = await findSessionWithRetry({
         where: { token },
         include: {
           user: {

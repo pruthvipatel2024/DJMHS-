@@ -73,7 +73,7 @@ const sendEmailViaProvider = async ({ to, subject, htmlContent, reqId = '' }) =>
 
   // 1. Audit & Validate Dynamic Recipient Address
   if (!to || typeof to !== 'string' || !to.includes('@')) {
-    console.error(`${reqPrefix} Provider: EMAIL | FAILED: Dynamic recipient address is missing or invalid (${to}).`);
+    console.error(`${reqPrefix} Provider: EMAIL | FAILED: Dynamic recipient address is missing or invalid.`);
     return {
       success: false,
       code: 'INVALID_RECIPIENT_EMAIL',

@@ -15,17 +15,24 @@ const rawPrisma = new PrismaClient({
 // Helper to check if an error is a transient PostgreSQL / Neon connection drop
 const isConnectionDropError = (err) => {
   if (!err) return false;
+  const code = String(err.code || '');
   const str = String(err.message || err);
   return (
+    code === 'P1001' ||
+    code === 'P1017' ||
     str.includes('Closed') ||
     str.includes('kind: Closed') ||
     str.includes('P1001') ||
     str.includes('P1017') ||
+    str.includes("Can't reach database server") ||
     str.includes('Connection closed') ||
     str.includes('Engine closed') ||
     str.includes('ECONNRESET') ||
     str.includes('ETIMEDOUT') ||
     str.includes('Broken pipe') ||
+    str.includes('ConnectionReset') ||
+    str.includes('10054') ||
+    str.includes('forcibly closed') ||
     str.includes('connection to the server was lost')
   );
 };

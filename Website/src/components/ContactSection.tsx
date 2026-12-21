@@ -1,8 +1,13 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Send, CheckCircle2, AlertCircle, MapPin, Phone, Mail, Clock } from 'lucide-react';
 import { Translations } from '../translations';
 import { extraTranslations } from '../pageTranslations';
 import { Language } from '../routes.config';
+import {
+  getQueuedInquiries,
+  subscribeInquiryQueue,
+  submitInquiryWithOfflineQueue,
+} from '../utils/inquiryQueue';
 
 interface ContactSectionProps {
   lang?: Language;
@@ -21,9 +26,17 @@ export const ContactSection: React.FC<ContactSectionProps> = ({ lang = 'en', t }
     website: '', // Honeypot spam trap
   });
 
-  const [status, setStatus] = useState<'IDLE' | 'LOADING' | 'SUCCESS' | 'ERROR'>('IDLE');
+  const [status, setStatus] = useState<'IDLE' | 'LOADING' | 'SUCCESS' | 'QUEUED' | 'ERROR'>('IDLE');
   const [errorMessage, setErrorMessage] = useState('');
   const [referenceNo, setReferenceNo] = useState<string | null>(null);
+  const [queuedCount, setQueuedCount] = useState<number>(() => getQueuedInquiries().length);
+
+  useEffect(() => {
+    setQueuedCount(getQueuedInquiries().length);
+    return subscribeInquiryQueue(() => {
+      setQueuedCount(getQueuedInquiries().length);
+    });
+  }, []);
 
   const validateForm = (): string | null => {
     const cleanName = formData.name.trim();
@@ -47,6 +60,16 @@ export const ContactSection: React.FC<ContactSectionProps> = ({ lang = 'en', t }
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+
+    // Honeypot spam protection: silently pretend success and do nothing
+    if (formData.website.trim()) {
+      setStatus('SUCCESS');
+      setReferenceNo(null);
+      setErrorMessage('');
+      setFormData({ name: '', email: '', phone: '', message: '', website: '' });
+      return;
+    }
+
     const validationErr = validateForm();
     if (validationErr) {
       setStatus('ERROR');
@@ -58,35 +81,30 @@ export const ContactSection: React.FC<ContactSectionProps> = ({ lang = 'en', t }
     setErrorMessage('');
     setReferenceNo(null);
 
-    try {
-      const res = await fetch(`${API_BASE}/crm/inquiries`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          studentName: formData.name.trim(),
-          parentName: formData.name.trim(),
-          phone: formData.phone.replace(/\s+/g, '').trim(),
-          email: formData.email.trim() || undefined,
-          notes: formData.message.trim() || 'Website Public Admission Enquiry',
-          website: formData.website,
-        }),
-      });
+    const result = await submitInquiryWithOfflineQueue(API_BASE, {
+      studentName: formData.name.trim(),
+      parentName: formData.name.trim(),
+      phone: formData.phone.replace(/\s+/g, '').trim(),
+      email: formData.email.trim() || undefined,
+      notes: formData.message.trim() || 'Website Public Admission Enquiry',
+    });
 
-      const payload = await res.json().catch(() => null);
-
-      if (!res.ok || !payload?.success) {
-        setStatus('ERROR');
-        setErrorMessage(payload?.message || t.contact.form.errorMsg);
-        return;
-      }
-
+    if (result.outcome === 'SUCCESS') {
       setStatus('SUCCESS');
-      setReferenceNo(payload?.data?.inquiryNo || null);
+      setReferenceNo(result.inquiryNo || null);
       setFormData({ name: '', email: '', phone: '', message: '', website: '' });
-    } catch {
-      setStatus('ERROR');
-      setErrorMessage(extra.validation.networkError);
+      return;
     }
+
+    if (result.outcome === 'VALIDATION_ERROR') {
+      setStatus('ERROR');
+      setErrorMessage(result.message || t.contact.form.errorMsg);
+      return;
+    }
+
+    // Network error, timeout, or 5xx -> queued locally
+    setStatus('QUEUED');
+    setFormData({ name: '', email: '', phone: '', message: '', website: '' });
   };
 
   return (
@@ -167,10 +185,32 @@ export const ContactSection: React.FC<ContactSectionProps> = ({ lang = 'en', t }
                     type="text"
                     tabIndex={-1}
                     autoComplete="off"
+                    style={{ display: 'none' }}
                     value={formData.website}
                     onChange={(e) => setFormData({ ...formData, website: e.target.value })}
                   />
                 </div>
+
+                {queuedCount > 0 && (
+                  <div className="px-3.5 py-2 rounded-xl bg-amber-500/15 border border-amber-400/30 text-amber-200 text-[11px] font-semibold flex items-center gap-2">
+                    <Clock className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                    <span>
+                      {queuedCount} {queuedCount === 1 ? 'inquiry' : 'inquiries'} waiting to sync...
+                    </span>
+                  </div>
+                )}
+
+                {status === 'QUEUED' && (
+                  <div
+                    role="status"
+                    className="p-4 rounded-xl bg-amber-500/20 border border-amber-400/40 text-amber-100 text-xs font-bold flex items-start gap-3"
+                  >
+                    <Clock className="w-5 h-5 text-amber-300 shrink-0 mt-0.5" />
+                    <p>
+                      Our server is temporarily busy. Your inquiry has been saved in queue and will be sent automatically once we reconnect.
+                    </p>
+                  </div>
+                )}
 
                 {status === 'SUCCESS' && (
                   <div

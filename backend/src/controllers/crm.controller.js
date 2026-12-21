@@ -107,6 +107,34 @@ const createInquiry = async (req, res, next) => {
       });
     }
 
+    // Deduplicate: if the same phone + studentName was submitted within the last 15 minutes,
+    // return 200 OK without creating a duplicate or triggering another SMS/notification.
+    const fifteenMinutesAgo = new Date(Date.now() - 15 * 60 * 1000);
+    const duplicateInquiry = await prisma.admissionInquiry.findFirst({
+      where: {
+        deletedAt: null,
+        phone: cleanPhone,
+        studentName: { equals: cleanStudentName, mode: 'insensitive' },
+        createdAt: { gte: fifteenMinutesAgo },
+      },
+      orderBy: { createdAt: 'desc' },
+      select: { id: true, inquiryNo: true, status: true },
+    });
+
+    if (duplicateInquiry) {
+      return res.status(200).json({
+        success: true,
+        duplicate: true,
+        inquiryNo: duplicateInquiry.inquiryNo,
+        message: 'Admission inquiry already received.',
+        data: {
+          id: duplicateInquiry.id,
+          inquiryNo: duplicateInquiry.inquiryNo,
+          status: duplicateInquiry.status,
+        },
+      });
+    }
+
     let count = await prisma.admissionInquiry.count();
     let nextCount = count + 1;
     let inquiryNo = `SDJM-INQ-${new Date().getFullYear()}-${nextCount.toString().padStart(3, '0')}`;

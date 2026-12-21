@@ -18,6 +18,47 @@ import { GalleryPage } from './pages/GalleryPage';
 import { AchievementsPage } from './pages/AchievementsPage';
 import { ContactPage } from './pages/ContactPage';
 import { NotFoundPage } from './pages/NotFoundPage';
+import {
+  flushInquiryQueue,
+  getQueuedInquiries,
+  subscribeInquiryQueue,
+} from './utils/inquiryQueue';
+
+const API_BASE = (import.meta.env.VITE_API_URL || 'http://localhost:5000/api').replace(/\/+$/, '');
+
+const InquiryBackgroundSync: React.FC = () => {
+  const [hasQueued, setHasQueued] = useState<boolean>(() => getQueuedInquiries().length > 0);
+
+  useEffect(() => {
+    flushInquiryQueue(API_BASE);
+
+    const handleOnline = () => {
+      flushInquiryQueue(API_BASE);
+    };
+
+    window.addEventListener('online', handleOnline);
+    const unsubscribe = subscribeInquiryQueue(() => {
+      setHasQueued(getQueuedInquiries().length > 0);
+    });
+
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      unsubscribe();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!hasQueued) return;
+    const intervalId = setInterval(() => {
+      if (getQueuedInquiries().length > 0) {
+        flushInquiryQueue(API_BASE);
+      }
+    }, 30000);
+    return () => clearInterval(intervalId);
+  }, [hasQueued]);
+
+  return null;
+};
 
 const ScrollToTop: React.FC = () => {
   const { pathname } = useLocation();
@@ -98,6 +139,7 @@ export const App: React.FC = () => {
   return (
     <>
       <ScrollToTop />
+      <InquiryBackgroundSync />
       <Routes>
         <Route path="/" element={<Navigate to="/en/" replace />} />
         <Route path="/:lang/*" element={<LanguageShell />} />
