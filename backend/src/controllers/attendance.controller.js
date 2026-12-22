@@ -302,10 +302,19 @@ const markAttendance = async (req, res, next) => {
       }
     });
 
+    const holidayMatch = await prisma.holiday.findFirst({
+      where: {
+        deletedAt: null,
+        date: { lte: targetDate },
+        OR: [{ endDate: { gte: targetDate } }, { endDate: null, date: targetDate }],
+      },
+      select: { id: true, title: true, date: true, endDate: true },
+    });
+
     res.status(200).json({
       success: true,
       message: `Attendance register saved successfully! (${presentCount} Present, ${absentCount} Absent). Guardian SMS alerts dispatched for absent wards.`,
-      data: { presentCount, absentCount },
+      data: { presentCount, absentCount, holiday: holidayMatch || null },
     });
   } catch (err) {
     next(err);
@@ -440,9 +449,119 @@ const exportAttendanceToExcel = async (req, res, next) => {
   }
 };
 
+/**
+ * Fetch Staff Attendance register for a given date
+ */
+const getStaffAttendance = async (req, res, next) => {
+  try {
+    const { date } = req.query;
+    const targetDate = date ? new Date(date) : new Date();
+    targetDate.setHours(0, 0, 0, 0);
+
+    const [staffList, records, holiday] = await Promise.all([
+      prisma.staff.findMany({
+        where: { deletedAt: null },
+        orderBy: [{ firstName: 'asc' }, { lastName: 'asc' }],
+        select: {
+          id: true,
+          empId: true,
+          firstName: true,
+          lastName: true,
+          designation: true,
+          department: { select: { name: true } },
+        },
+      }),
+      prisma.staffAttendance.findMany({
+        where: { date: targetDate },
+      }),
+      prisma.holiday.findFirst({
+        where: {
+          deletedAt: null,
+          date: { lte: targetDate },
+          OR: [{ endDate: { gte: targetDate } }, { endDate: null, date: targetDate }],
+        },
+        select: { id: true, title: true, date: true, endDate: true },
+      }),
+    ]);
+
+    const recordMap = new Map(records.map((r) => [r.staffId, r]));
+    const register = staffList.map((s) => {
+      const rec = recordMap.get(s.id);
+      return {
+        staffId: s.id,
+        empId: s.empId,
+        name: `${s.firstName} ${s.lastName}`.trim(),
+        designation: s.designation,
+        department: s.department?.name || 'General',
+        status: rec?.status || 'PRESENT',
+        leaveType: rec?.leaveType || null,
+        remarks: rec?.remarks || '',
+        marked: Boolean(rec),
+      };
+    });
+
+    res.status(200).json({
+      success: true,
+      data: { date: targetDate.toISOString().split('T')[0], holiday: holiday || null, register },
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
+/**
+ * Mark or update Staff Attendance for a given date
+ */
+const markStaffAttendance = async (req, res, next) => {
+  try {
+    const { date, records } = req.body || {};
+    if (!Array.isArray(records) || records.length === 0) {
+      return res.status(400).json({ success: false, message: 'Staff attendance records array is required.' });
+    }
+
+    const targetDate = date ? new Date(date) : new Date();
+    targetDate.setHours(0, 0, 0, 0);
+
+    let saved = 0;
+    await prisma.$transaction(async (tx) => {
+      for (const rec of records) {
+        if (!rec.staffId) continue;
+        await tx.staffAttendance.upsert({
+          where: { staffId_date: { staffId: rec.staffId, date: targetDate } },
+          update: {
+            status: rec.status || 'PRESENT',
+            leaveType: rec.leaveType || null,
+            remarks: rec.remarks || null,
+            markedById: req.user?.id || null,
+          },
+          create: {
+            staffId: rec.staffId,
+            date: targetDate,
+            status: rec.status || 'PRESENT',
+            leaveType: rec.leaveType || null,
+            remarks: rec.remarks || null,
+            markedById: req.user?.id || null,
+          },
+        });
+        saved++;
+      }
+    });
+
+    res.status(200).json({
+      success: true,
+      message: `Staff attendance saved for ${saved} staff members.`,
+      data: { saved },
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
 module.exports = {
   getAttendanceByDivision,
   markAttendance,
   getAttendanceReport,
   exportAttendanceToExcel,
+  getStaffAttendance,
+  markStaffAttendance,
 };

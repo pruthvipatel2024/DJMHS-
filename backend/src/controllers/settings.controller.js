@@ -1399,6 +1399,88 @@ const downloadExcelBackup = async (req, res, next) => {
   }
 };
 
+/**
+ * Institutional Holiday Calendar Management
+ */
+const getHolidays = async (req, res, next) => {
+  try {
+    const holidays = await prisma.holiday.findMany({
+      where: { deletedAt: null },
+      orderBy: { date: 'asc' },
+      include: { academicYear: { select: { id: true, name: true } } },
+    });
+    res.status(200).json({ success: true, data: holidays });
+  } catch (err) {
+    next(err);
+  }
+};
+
+const createHoliday = async (req, res, next) => {
+  try {
+    const { title, date, endDate, description, isSchoolWide = true, academicYearId } = req.body || {};
+    if (!title || !date) {
+      return res.status(400).json({ success: false, message: 'Holiday title and date are required.' });
+    }
+    let targetYearId = academicYearId;
+    if (!targetYearId) {
+      const currentYear = await prisma.academicYear.findFirst({ where: { isCurrent: true, deletedAt: null } });
+      targetYearId = currentYear?.id;
+    }
+    if (!targetYearId) {
+      return res.status(400).json({ success: false, message: 'No active Academic Year found.' });
+    }
+
+    const holiday = await prisma.holiday.create({
+      data: {
+        academicYearId: targetYearId,
+        title: String(title).trim(),
+        date: new Date(date),
+        endDate: endDate ? new Date(endDate) : null,
+        description: description ? String(description).trim() : null,
+        isSchoolWide: Boolean(isSchoolWide),
+      },
+    });
+    res.status(201).json({ success: true, message: 'Holiday added to academic calendar.', data: holiday });
+  } catch (err) {
+    next(err);
+  }
+};
+
+const deleteHoliday = async (req, res, next) => {
+  try {
+    const { id } = req.params;
+    await prisma.holiday.update({
+      where: { id },
+      data: { deletedAt: new Date() },
+    });
+    res.status(200).json({ success: true, message: 'Holiday removed from academic calendar.' });
+  } catch (err) {
+    next(err);
+  }
+};
+
+/**
+ * RBAC Role-Permission Matrix Lookup
+ */
+const getPermissions = async (req, res, next) => {
+  try {
+    const [roles, permissions] = await Promise.all([
+      prisma.role.findMany({
+        include: {
+          rolePermissions: {
+            include: { permission: true },
+          },
+        },
+        orderBy: { name: 'asc' },
+      }),
+      prisma.permission.findMany({ orderBy: [{ module: 'asc' }, { name: 'asc' }] }),
+    ]);
+    res.status(200).json({ success: true, data: { roles, permissions } });
+  } catch (err) {
+    next(err);
+  }
+};
+
 module.exports = {
   getSettings,
   getSchoolProfile,
@@ -1422,4 +1504,8 @@ module.exports = {
   deleteSubjectAllocation,
   downloadJsonBackup,
   downloadExcelBackup,
+  getHolidays,
+  createHoliday,
+  deleteHoliday,
+  getPermissions,
 };

@@ -253,6 +253,7 @@ const submitMarks = async (req, res, next) => {
     }
 
     let processed = 0;
+    const affectedStudentIds = new Set();
     await prisma.$transaction(async (tx) => {
       for (const rec of scoreRecords) {
         if (rec.marksObtained === '' || rec.marksObtained === undefined || rec.marksObtained === null) continue;
@@ -283,7 +284,64 @@ const submitMarks = async (req, res, next) => {
             enteredById: staffId,
           },
         });
+        affectedStudentIds.add(rec.studentId);
         processed++;
+      }
+
+      // Compute & persist aggregate Result rows for all updated students in this exam
+      if (affectedStudentIds.size > 0) {
+        const examSchedules = await tx.examSchedule.findMany({
+          where: { examId, deletedAt: null },
+          select: { id: true, maxMarks: true, passingMarks: true },
+        });
+        const scheduleIds = examSchedules.map((s) => s.id);
+        const scheduleMap = new Map(examSchedules.map((s) => [s.id, s]));
+
+        for (const stdId of affectedStudentIds) {
+          const stdMarks = await tx.mark.findMany({
+            where: { studentId: stdId, examScheduleId: { in: scheduleIds } },
+            select: { examScheduleId: true, marksObtained: true },
+          });
+          if (stdMarks.length === 0) continue;
+
+          let totalMarks = 0;
+          let maxTotal = 0;
+          let failedSubjects = 0;
+          for (const m of stdMarks) {
+            const sched = scheduleMap.get(m.examScheduleId);
+            const mMax = sched?.maxMarks || 100;
+            const mPass = sched?.passingMarks || 35;
+            totalMarks += Number(m.marksObtained || 0);
+            maxTotal += mMax;
+            if (Number(m.marksObtained || 0) < mPass) {
+              failedSubjects++;
+            }
+          }
+
+          const percentage = maxTotal > 0 ? Number(((totalMarks / maxTotal) * 100).toFixed(2)) : 0;
+          const { grade } = calculateGrade(totalMarks, maxTotal || 100);
+          const resultStatus = failedSubjects === 0 ? 'PASS' : failedSubjects <= 1 ? 'COMPARTMENT' : 'FAIL';
+
+          await tx.result.upsert({
+            where: { examId_studentId: { examId, studentId: stdId } },
+            update: {
+              totalMarks,
+              percentage,
+              grade,
+              status: resultStatus,
+              publishedAt: new Date(),
+            },
+            create: {
+              examId,
+              studentId: stdId,
+              totalMarks,
+              percentage,
+              grade,
+              status: resultStatus,
+              publishedAt: new Date(),
+            },
+          });
+        }
       }
     });
 
@@ -322,13 +380,23 @@ const getStudentResult = async (req, res, next) => {
       include: { subject: true },
     });
 
-    const marks = await prisma.mark.findMany({
-      where: {
-        studentId: targetStudentId,
-        examScheduleId: { in: schedules.map((s) => s.id) },
-      },
-      include: { examSchedule: { include: { subject: true } } },
-    });
+    const [marks, storedResult] = await Promise.all([
+      prisma.mark.findMany({
+        where: {
+          studentId: targetStudentId,
+          examScheduleId: { in: schedules.map((s) => s.id) },
+        },
+        include: { examSchedule: { include: { subject: true } } },
+      }),
+      prisma.result.findUnique({
+        where: {
+          examId_studentId: {
+            examId,
+            studentId: targetStudentId,
+          },
+        },
+      }),
+    ]);
 
     const marksList = marks.map((m) => ({
       subjectName: m.examSchedule?.subject?.name || 'Subject',
@@ -343,8 +411,9 @@ const getStudentResult = async (req, res, next) => {
       data: {
         studentId: targetStudentId,
         examId,
+        summary: storedResult || null,
         marks: marksList,
-        remarks: 'Satisfactory academic evaluation.',
+        remarks: storedResult?.remarks || 'Satisfactory academic evaluation.',
       },
     });
   } catch (err) {

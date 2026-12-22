@@ -163,6 +163,46 @@ async function main() {
     },
   });
   console.log('✓ Academic Year 2026-2027 active.');
+
+  // 7. RBAC Permissions & RolePermission Matrix
+  const corePermissions = [
+    { name: 'student:read', module: 'STUDENTS', description: 'View student directory and profiles' },
+    { name: 'student:write', module: 'STUDENTS', description: 'Create, update, and promote students' },
+    { name: 'staff:read', module: 'STAFF', description: 'View staff directory and profiles' },
+    { name: 'staff:write', module: 'STAFF', description: 'Manage staff records and allocations' },
+    { name: 'attendance:mark', module: 'ATTENDANCE', description: 'Mark and view student/staff attendance' },
+    { name: 'fees:collect', module: 'FEES', description: 'Collect fee installments and issue receipts' },
+    { name: 'exams:manage', module: 'EXAMS', description: 'Schedule exams, enter marks, and publish results' },
+    { name: 'settings:manage', module: 'SETTINGS', description: 'Manage academic years, holidays, and school settings' },
+  ];
+
+  const permissionRecords = {};
+  for (const perm of corePermissions) {
+    permissionRecords[perm.name] = await prisma.permission.upsert({
+      where: { name: perm.name },
+      update: { module: perm.module, description: perm.description },
+      create: perm,
+    });
+  }
+
+  for (const permName of Object.keys(permissionRecords)) {
+    await prisma.rolePermission.upsert({
+      where: { roleId_permissionId: { roleId: adminRole.id, permissionId: permissionRecords[permName].id } },
+      update: {},
+      create: { roleId: adminRole.id, permissionId: permissionRecords[permName].id },
+    });
+  }
+
+  if (teacherRole) {
+    for (const permName of ['student:read', 'attendance:mark', 'exams:manage']) {
+      await prisma.rolePermission.upsert({
+        where: { roleId_permissionId: { roleId: teacherRole.id, permissionId: permissionRecords[permName].id } },
+        update: {},
+        create: { roleId: teacherRole.id, permissionId: permissionRecords[permName].id },
+      });
+    }
+  }
+  console.log('✓ RBAC Permissions & RolePermission matrix verified.');
   console.log('🚀 Database core structural configuration initialized successfully without modifying any existing student or staff data.');
 }
 

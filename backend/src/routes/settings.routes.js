@@ -13,9 +13,13 @@ router.use(authenticate);
 router.get('/', authorizeRoles('ADMIN', 'TEACHER'), settingsController.getSettings);
 router.get('/subjects', authorizeRoles('ADMIN', 'TEACHER'), settingsController.getSubjects);
 router.get('/subject-allocations', authorizeRoles('ADMIN', 'TEACHER'), settingsController.getSubjectAllocations);
+router.get('/holidays', authorizeRoles('ADMIN', 'TEACHER', 'STUDENT', 'PARENT'), settingsController.getHolidays);
 
 // Mutations & Backups restricted to Admin
 router.use(authorizeRoles('ADMIN'));
+router.get('/permissions', settingsController.getPermissions);
+router.post('/holidays', settingsController.createHoliday);
+router.delete('/holidays/:id', settingsController.deleteHoliday);
 router.get('/backup/json', settingsController.downloadJsonBackup);
 router.get('/backup/excel', settingsController.downloadExcelBackup);
 router.post('/param', settingsController.updateSetting);

@@ -10,5 +10,7 @@ router.get('/division', authorizeRoles('ADMIN', 'TEACHER'), attendanceController
 router.get('/export', authorizeRoles('ADMIN', 'TEACHER'), attendanceController.exportAttendanceToExcel);
 router.post('/mark', authorizeRoles('ADMIN', 'TEACHER'), attendanceController.markAttendance);
 router.get('/report', authorizeRoles('ADMIN', 'TEACHER'), attendanceController.getAttendanceReport);
+router.get('/staff', authorizeRoles('ADMIN'), attendanceController.getStaffAttendance);
+router.post('/staff', authorizeRoles('ADMIN'), attendanceController.markStaffAttendance);
 
 module.exports = router;
