@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
 import { zodResolver } from '@hookform/resolvers/zod';
@@ -6,9 +6,10 @@ import { Lock, Mail, Eye, EyeOff, ShieldCheck, ArrowRight, BookOpen, AlertCircle
 import { useAuth } from './AuthContext';
 import api from '../../services/api';
 import ForgotPasswordModal from './ForgotPasswordModal';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import LanguageSwitcher from '../../components/LanguageSwitcher';
+import { queryClient } from '../../lib/queryClient';
 import logo from '../../assets/logo.png';
 
 const loginSchema = z.object({
@@ -22,30 +23,21 @@ type LoginFormData = z.infer<typeof loginSchema>;
 const LoginPage: React.FC = () => {
   const { login } = useAuth();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const { t } = useTranslation();
 
-  const [loginMode, setLoginMode] = useState<'STAFF' | 'STUDENT'>('STAFF');
+  const initialMode = searchParams.get('mode') === 'parent' ? 'PARENT' : 'STAFF';
+  const [loginMode, setLoginMode] = useState<'STAFF' | 'PARENT'>(initialMode);
   const [showPassword, setShowPassword] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [showForgotModal, setShowForgotModal] = useState(false);
 
-  // Student OTP state
-  const [grNumber, setGrNumber] = useState('');
-  const [otp, setOtp] = useState('');
-  const [otpSent, setOtpSent] = useState(false);
-  const [cooldownSeconds, setCooldownSeconds] = useState(0);
-
-  useEffect(() => {
-    let timer: any;
-    if (cooldownSeconds > 0) {
-      timer = setInterval(() => {
-        setCooldownSeconds((prev) => prev - 1);
-      }, 1000);
-    }
-    return () => clearInterval(timer);
-  }, [cooldownSeconds]);
+  // Parent TOTP state
+  const [parentIdentifier, setParentIdentifier] = useState('');
+  const [parentCode, setParentCode] = useState('');
+  const [useRecoveryCode, setUseRecoveryCode] = useState(false);
 
   const {
     register,
@@ -75,75 +67,31 @@ const LoginPage: React.FC = () => {
     }
   };
 
-  const handleRequestStudentOtp = async (e: React.FormEvent) => {
+  const handleParentTotpLogin = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!grNumber.trim()) {
-      setErrorMessage('Please enter your Student GR Number.');
-      return;
-    }
-    if (cooldownSeconds > 0) {
-      setErrorMessage(`Please wait ${cooldownSeconds} seconds before requesting a new OTP.`);
+    const cleanId = parentIdentifier.trim();
+    const cleanCode = parentCode.trim();
+    if (!cleanId || !cleanCode) {
+      setErrorMessage('Please enter your registered mobile/email and Authenticator code.');
       return;
     }
 
     setIsSubmitting(true);
     setErrorMessage(null);
     try {
-      const res = await api.post('/auth/student/request-otp', { grNumber: grNumber.trim() });
-      setOtpSent(true);
-      setSuccessMessage(res.data.message || 'OTP sent successfully.');
-      setCooldownSeconds(60);
-    } catch (err: any) {
-      const code = err.response?.data?.code;
-      const msg = err.response?.data?.message;
-
-      if (code === 'STUDENT_NOT_FOUND') {
-        setErrorMessage('No student account was found for this GR number.');
-      } else if (code === 'NO_REGISTERED_CONTACT') {
-        setErrorMessage('No registered parent contact is available. Please contact the school office.');
-      } else if (code === 'RATE_LIMIT_COOLDOWN') {
-        setErrorMessage(msg || 'Please wait 60 seconds before requesting a new OTP.');
-        if (err.response?.data?.secondsRemaining) {
-          setCooldownSeconds(err.response.data.secondsRemaining);
-        }
-      } else if (code === 'OTP_DELIVERY_FAILED') {
-        setErrorMessage('OTP service is temporarily unavailable. Please try again later.');
-      } else {
-        setErrorMessage(msg || 'Unable to dispatch OTP. Please verify GR number.');
-      }
-    } finally {
-      setIsSubmitting(false);
-    }
-  };
-
-  const handleVerifyStudentOtp = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!otp.trim()) {
-      setErrorMessage('Please enter the 6-digit OTP received.');
-      return;
-    }
-    setIsSubmitting(true);
-    setErrorMessage(null);
-    try {
-      const res = await api.post('/auth/student/verify-otp', { grNumber: grNumber.trim(), otp: otp.trim() });
+      const res = await api.post('/auth/parent-totp/login', {
+        identifier: cleanId,
+        code: cleanCode,
+        rememberMe: true,
+      });
       const { token, user } = res.data;
+      queryClient.clear();
       login(token, user, true);
-      navigate('/portal');
+      navigate('/portal/dashboard');
     } catch (err: any) {
-      const code = err.response?.data?.code;
-      const msg = err.response?.data?.message;
-
-      if (code === 'EXPIRED_OTP') {
-        setErrorMessage('This OTP has expired. Please request a new OTP.');
-      } else if (code === 'INVALID_OTP') {
-        setErrorMessage(msg || 'Incorrect OTP. Please check and try again.');
-      } else if (code === 'MAX_ATTEMPTS_EXCEEDED') {
-        setErrorMessage('Too many verification attempts. Please request a new OTP.');
-        setOtpSent(false);
-        setOtp('');
-      } else {
-        setErrorMessage(msg || 'Invalid or expired OTP code.');
-      }
+      setErrorMessage(
+        err.response?.data?.message || 'Invalid parent credentials or authenticator code.'
+      );
     } finally {
       setIsSubmitting(false);
     }
@@ -193,21 +141,21 @@ const LoginPage: React.FC = () => {
           </div>
           <div className="max-w-md mx-auto w-full">
 
-            {/* Portal Tab Selection */}
-            <div className="flex rounded-xl bg-slate-100 p-1 mb-8">
+            {/* Portal Tab Selection (Admin/Teacher & Parent only) */}
+            <div className="flex rounded-xl bg-slate-100 p-1 mb-8 gap-1">
               <button
                 type="button"
                 onClick={() => { setLoginMode('STAFF'); setErrorMessage(null); setSuccessMessage(null); }}
-                className={`flex-1 py-2 rounded-lg text-xs font-black transition ${loginMode === 'STAFF' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-500 hover:text-slate-900'}`}
+                className={`flex-1 py-2 px-2 rounded-lg text-xs font-black transition ${loginMode === 'STAFF' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-500 hover:text-slate-900'}`}
               >
-                Admin & Faculty
+                Admin / Teacher
               </button>
               <button
                 type="button"
-                onClick={() => { setLoginMode('STUDENT'); setErrorMessage(null); setSuccessMessage(null); }}
-                className={`flex-1 py-2 rounded-lg text-xs font-black transition ${loginMode === 'STUDENT' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-500 hover:text-slate-900'}`}
+                onClick={() => { setLoginMode('PARENT'); setErrorMessage(null); setSuccessMessage(null); }}
+                className={`flex-1 py-2 px-2 rounded-lg text-xs font-black transition ${loginMode === 'PARENT' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-500 hover:text-slate-900'}`}
               >
-                Student / Parent OTP
+                {t('parent_auth_tab', 'Parent')}
               </button>
             </div>
 
@@ -289,11 +237,11 @@ const LoginPage: React.FC = () => {
                   <ArrowRight className="w-4 h-4" />
                 </button>
               </form>
-            ) : (
-              <form onSubmit={otpSent ? handleVerifyStudentOtp : handleRequestStudentOtp} className="space-y-5">
+            ) : loginMode === 'PARENT' ? (
+              <form onSubmit={handleParentTotpLogin} className="space-y-5">
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-2">
-                    Student GR Number
+                    {t('parent_login_identifier', 'Registered Mobile or Email')}
                   </label>
                   <div className="relative">
                     <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400">
@@ -301,81 +249,151 @@ const LoginPage: React.FC = () => {
                     </div>
                     <input
                       type="text"
-                      disabled={otpSent}
-                      value={grNumber}
-                      onChange={(e) => setGrNumber(e.target.value)}
-                      placeholder="e.g. DJMHS-GR-000001"
-                      className="w-full pl-10 pr-4 py-3 border border-slate-300 rounded-xl text-sm text-slate-800 font-mono focus:outline-none focus:ring-2 focus:ring-primary-500 shadow-sm disabled:bg-slate-100"
+                      value={parentIdentifier}
+                      onChange={(e) => setParentIdentifier(e.target.value)}
+                      placeholder="e.g. 9825012345 or parent@example.com"
+                      className="w-full pl-10 pr-4 py-3 border border-slate-300 rounded-xl text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-primary-500 shadow-sm"
                     />
                   </div>
                 </div>
 
-                {otpSent && (
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-2">
-                      6-Digit Verification OTP Code
-                    </label>
-                    <div className="relative">
-                      <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400">
-                        <KeyRound className="h-4 w-4" />
-                      </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-2">
+                    {useRecoveryCode
+                      ? t('parent_login_recovery_code', 'Recovery Code (XXXX-XXXX)')
+                      : t('parent_login_totp_code', '6-Digit Authenticator Code')}
+                  </label>
+                  <div className="relative">
+                    <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400">
+                      <KeyRound className="h-4 w-4" />
+                    </div>
+                    {useRecoveryCode ? (
                       <input
                         type="text"
+                        maxLength={12}
+                        value={parentCode}
+                        onChange={(e) => setParentCode(e.target.value.toUpperCase())}
+                        placeholder="ABCD-EFGH"
+                        className="w-full pl-10 pr-4 py-3 border border-slate-300 rounded-xl text-sm text-slate-800 font-mono font-bold tracking-widest focus:outline-none focus:ring-2 focus:ring-primary-500 shadow-sm"
+                      />
+                    ) : (
+                      <input
+                        type="text"
+                        inputMode="numeric"
                         maxLength={6}
-                        value={otp}
-                        onChange={(e) => setOtp(e.target.value)}
+                        autoComplete="one-time-code"
+                        value={parentCode}
+                        onChange={(e) => setParentCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
                         placeholder="123456"
                         className="w-full pl-10 pr-4 py-3 border border-slate-300 rounded-xl text-sm text-slate-800 font-mono font-bold tracking-widest focus:outline-none focus:ring-2 focus:ring-primary-500 shadow-sm"
                       />
-                    </div>
+                    )}
                   </div>
-                )}
+                </div>
 
-                {!otpSent ? (
+                <div className="flex justify-end">
                   <button
-                    type="submit"
-                    disabled={isSubmitting || cooldownSeconds > 0}
-                    className="w-full py-3.5 px-4 bg-primary-600 hover:bg-primary-700 disabled:bg-slate-400 text-white font-bold rounded-xl shadow-md transition flex items-center justify-center gap-2"
+                    type="button"
+                    onClick={() => {
+                      setUseRecoveryCode((prev) => !prev);
+                      setParentCode('');
+                      setErrorMessage(null);
+                    }}
+                    className="text-xs font-semibold text-primary-600 hover:text-primary-800 hover:underline cursor-pointer"
                   >
-                    {isSubmitting
-                      ? 'Requesting OTP...'
-                      : cooldownSeconds > 0
-                      ? `Resend OTP in ${cooldownSeconds}s`
-                      : 'Request Login OTP'}
-                    <ArrowRight className="w-4 h-4" />
+                    {useRecoveryCode
+                      ? t('parent_use_totp_code', 'Use 6-digit Authenticator code instead')
+                      : t('parent_use_recovery_code', 'Use a backup recovery code instead')}
                   </button>
-                ) : (
-                  <div className="space-y-3">
-                    <button
-                      type="submit"
-                      disabled={isSubmitting}
-                      className="w-full py-3.5 px-4 bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-400 text-white font-bold rounded-xl shadow-md transition flex items-center justify-center gap-2"
-                    >
-                      {isSubmitting ? 'Verifying OTP...' : 'Verify OTP & Sign In'}
-                      <ShieldCheck className="w-4 h-4" />
-                    </button>
-                    <div className="flex items-center justify-between text-xs pt-1">
-                      <button
-                        type="button"
-                        onClick={(e) => handleRequestStudentOtp(e)}
-                        disabled={cooldownSeconds > 0 || isSubmitting}
-                        className="font-semibold text-primary-600 hover:text-primary-800 disabled:text-slate-400"
-                      >
-                        {cooldownSeconds > 0 ? `Resend OTP in ${cooldownSeconds}s` : 'Resend OTP'}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setOtpSent(false);
-                          setOtp('');
-                        }}
-                        className="font-bold text-slate-500 hover:text-slate-800"
-                      >
-                        Change GR Number
-                      </button>
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={isSubmitting}
+                  className="w-full py-3.5 px-4 bg-primary-600 hover:bg-primary-700 disabled:bg-slate-400 text-white font-bold rounded-xl shadow-md transition flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  {isSubmitting ? 'Verifying...' : t('parent_sign_in_btn', 'Verify & Sign In')}
+                  <ShieldCheck className="w-4 h-4" />
+                </button>
+              </form>
+            ) : (
+              <form onSubmit={handleParentTotpLogin} className="space-y-5">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-2">
+                    {t('parent_login_identifier', 'Registered Mobile or Email')}
+                  </label>
+                  <div className="relative">
+                    <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400">
+                      <Smartphone className="h-4 w-4" />
                     </div>
+                    <input
+                      type="text"
+                      value={parentIdentifier}
+                      onChange={(e) => setParentIdentifier(e.target.value)}
+                      placeholder="e.g. 9825012345 or parent@example.com"
+                      className="w-full pl-10 pr-4 py-3 border border-slate-300 rounded-xl text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-primary-500 shadow-sm"
+                    />
                   </div>
-                )}
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-2">
+                    {useRecoveryCode
+                      ? t('parent_login_recovery_code', 'Recovery Code (XXXX-XXXX)')
+                      : t('parent_login_totp_code', '6-Digit Authenticator Code')}
+                  </label>
+                  <div className="relative">
+                    <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400">
+                      <KeyRound className="h-4 w-4" />
+                    </div>
+                    {useRecoveryCode ? (
+                      <input
+                        type="text"
+                        maxLength={12}
+                        value={parentCode}
+                        onChange={(e) => setParentCode(e.target.value.toUpperCase())}
+                        placeholder="ABCD-EFGH"
+                        className="w-full pl-10 pr-4 py-3 border border-slate-300 rounded-xl text-sm text-slate-800 font-mono font-bold tracking-widest focus:outline-none focus:ring-2 focus:ring-primary-500 shadow-sm"
+                      />
+                    ) : (
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        maxLength={6}
+                        autoComplete="one-time-code"
+                        value={parentCode}
+                        onChange={(e) => setParentCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                        placeholder="123456"
+                        className="w-full pl-10 pr-4 py-3 border border-slate-300 rounded-xl text-sm text-slate-800 font-mono font-bold tracking-widest focus:outline-none focus:ring-2 focus:ring-primary-500 shadow-sm"
+                      />
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setUseRecoveryCode((prev) => !prev);
+                      setParentCode('');
+                      setErrorMessage(null);
+                    }}
+                    className="text-xs font-semibold text-primary-600 hover:text-primary-800 hover:underline cursor-pointer"
+                  >
+                    {useRecoveryCode
+                      ? t('parent_use_totp_code', 'Use 6-digit Authenticator code instead')
+                      : t('parent_use_recovery_code', 'Use a backup recovery code instead')}
+                  </button>
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={isSubmitting}
+                  className="w-full py-3.5 px-4 bg-primary-600 hover:bg-primary-700 disabled:bg-slate-400 text-white font-bold rounded-xl shadow-md transition flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  {isSubmitting ? 'Verifying...' : t('parent_sign_in_btn', 'Verify & Sign In')}
+                  <ShieldCheck className="w-4 h-4" />
+                </button>
               </form>
             )}
           </div>

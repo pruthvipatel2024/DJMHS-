@@ -1,15 +1,15 @@
 const express = require('express');
 const router = express.Router();
-const { authenticate } = require('../middleware/auth.middleware');
+const { authenticateAny } = require('../middleware/auth.middleware');
 const { authorizeRoles } = require('../middleware/rbac.middleware');
 const crmController = require('../controllers/crm.controller');
 const { mongoose } = require('../config/mongo');
 const MessageLog = require('../models/mongo/MessageLog.model');
 
-router.use(authenticate);
+router.use(authenticateAny);
 
 // Announcements / Notices (MongoDB)
-router.get('/announcements', authorizeRoles('ADMIN', 'TEACHER', 'STUDENT', 'PARENT'), crmController.getAnnouncements);
+router.get('/announcements', authorizeRoles('ADMIN', 'TEACHER', 'PARENT'), crmController.getAnnouncements);
 router.post('/announcements', authorizeRoles('ADMIN'), crmController.broadcastAnnouncement);
 
 // Outgoing Message Logs (SMS, Email, OTP stored in MongoDB)

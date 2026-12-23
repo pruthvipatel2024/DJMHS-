@@ -1,10 +1,10 @@
 const express = require('express');
 const router = express.Router();
 const notificationController = require('../controllers/notification.controller');
-const { authenticate } = require('../middleware/auth.middleware');
+const { authenticateAny } = require('../middleware/auth.middleware');
 const { authorizeRoles } = require('../middleware/rbac.middleware');
 
-router.use(authenticate);
+router.use(authenticateAny);
 
 // User notification endpoints
 router.get('/', notificationController.getNotifications);

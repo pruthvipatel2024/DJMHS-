@@ -3,7 +3,6 @@ const jwtUtils = require('../utils/jwt.utils');
 const { getClientIp } = require('../utils/ip.utils');
 const { comparePassword, hashPassword, checkPasswordComplexity } = require('../utils/password.utils');
 const { sendOTP } = require('../services/communication.service');
-const { requestStudentOtp, verifyStudentOtp } = require('../services/otp.service');
 
 const login = async (req, res, next) => {
   try {
@@ -11,9 +10,10 @@ const login = async (req, res, next) => {
     const cleanId = (identifier || '').trim();
     const cleanPass = password;
 
-    // Resolve user by Email, Phone, Employee ID, or GR Number per PRD Chapter 1.6.1 (Case-Insensitive)
+    // Resolve Staff/Admin user by Email, Phone, or Employee ID (Case-Insensitive)
     const user = await prisma.user.findFirst({
       where: {
+        deletedAt: null,
         OR: [
           { identifier: { equals: cleanId, mode: 'insensitive' } },
           { email: { equals: cleanId, mode: 'insensitive' } },
@@ -21,7 +21,6 @@ const login = async (req, res, next) => {
           { staffProfile: { empId: { equals: cleanId, mode: 'insensitive' } } },
           { staffProfile: { email: { equals: cleanId, mode: 'insensitive' } } },
           { staffProfile: { phone: cleanId } },
-          { studentProfile: { grNumber: { equals: cleanId, mode: 'insensitive' } } },
         ],
       },
       include: {
@@ -38,16 +37,6 @@ const login = async (req, res, next) => {
             }
           }
         },
-        studentProfile: { include: { division: { include: { standard: true } } } },
-        parentProfile: {
-          include: {
-            students: {
-              include: {
-                student: { include: { division: { include: { standard: true } } } },
-              },
-            },
-          },
-        },
       },
     });
 
@@ -58,6 +47,15 @@ const login = async (req, res, next) => {
     // Account active check
     if (!user.isActive || user.deletedAt !== null) {
       return res.status(403).json({ success: false, error: 'Account Suspended', message: 'Your account is currently inactive. Please contact the school administrative office.' });
+    }
+
+    // Student accounts do not have ERP portal logins (only Admin, Teacher, and Parent)
+    if (user.role?.name === 'STUDENT') {
+      return res.status(403).json({
+        success: false,
+        error: 'Portal Access Disabled',
+        message: 'Student portal logins are not enabled. Parents, Teachers, and Administrators may sign in.',
+      });
     }
 
     // Check account lockout status (5 consecutive failed attempts lock for 15 mins per PRD Chapter 1.8)
@@ -114,8 +112,8 @@ const login = async (req, res, next) => {
 
     const maxSessions = ['ADMIN', 'TEACHER'].includes(user.role.name) ? 3 : 5;
 
-    // Generate Tokens & Persist Session
-    const payload = { sub: user.id, role: user.role.name, identifier: user.identifier };
+    // Generate Tokens & Persist Session (actorType: 'STAFF')
+    const payload = { sub: user.id, actorType: 'STAFF', role: user.role.name, identifier: user.identifier };
     const token = jwtUtils.generateAccessToken(payload);
     const refreshToken = jwtUtils.generateRefreshToken(payload, rememberMe);
 
@@ -187,13 +185,6 @@ const forgotPassword = async (req, res, next) => {
       },
       include: {
         staffProfile: true,
-        studentProfile: {
-          include: {
-            parents: {
-              include: { parent: { include: { user: true } } },
-            },
-          },
-        },
       },
     });
 
@@ -295,8 +286,15 @@ const resetPassword = async (req, res, next) => {
 const logout = async (req, res, next) => {
   try {
     const token = req.sessionToken;
+    const { invalidateSessionCache } = require('../middleware/auth.middleware');
     if (token) {
-      await prisma.session.deleteMany({ where: { token } });
+      if (req.actorType === 'PARENT') {
+        invalidateSessionCache(`PARENT:${token}`);
+        await prisma.parentSession.deleteMany({ where: { token } });
+      } else {
+        invalidateSessionCache(`STAFF:${token}`);
+        await prisma.session.deleteMany({ where: { token } });
+      }
     }
     res.status(200).json({ success: true, message: 'You have been logged out of this device successfully.' });
   } catch (err) {
@@ -399,16 +397,6 @@ const firstTimeChangePassword = async (req, res, next) => {
             }
           }
         },
-        studentProfile: { include: { division: { include: { standard: true } } } },
-        parentProfile: {
-          include: {
-            students: {
-              include: {
-                student: { include: { division: { include: { standard: true } } } },
-              },
-            },
-          },
-        },
       },
     });
 
@@ -447,192 +435,6 @@ const getCurrentUser = async (req, res, next) => {
   }
 };
 
-const { resolveStudentOtpRecipient } = require('../services/parentRecipient.service');
-
-const requestStudentOtpController = async (req, res, next) => {
-  try {
-    const reqId = req.headers['x-request-id'] || `OTP-REQ-${crypto.randomUUID().slice(0, 8)}`;
-    res.setHeader('X-Request-ID', reqId);
-    console.log(`[${reqId}] POST /api/auth/student/request-otp hit`);
-
-    const { grNumber } = req.body;
-    if (!grNumber) {
-      return res.status(400).json({ success: false, error: 'GR Required', message: 'Student General Register (GR) Number is required.' });
-    }
-
-    // 1. Resolve registered parent contact dynamically from PostgreSQL
-    const recipientResolution = await resolveStudentOtpRecipient(grNumber);
-    if (!recipientResolution.success) {
-      console.log(`[${reqId}] Recipient resolution failed for GR ${grNumber}: ${recipientResolution.code}`);
-      return res.status(recipientResolution.code === 'STUDENT_NOT_FOUND' ? 404 : 400).json({
-        success: false,
-        code: recipientResolution.code,
-        message: recipientResolution.message,
-      });
-    }
-
-    const contact = {
-      email: recipientResolution.recipientEmail,
-      phone: recipientResolution.recipientPhone,
-      studentName: recipientResolution.studentName,
-    };
-
-    const otpResult = await requestStudentOtp(recipientResolution.grNumber, contact, reqId);
-
-    res.status(200).json({
-      success: true,
-      message: 'OTP email accepted for delivery by provider.',
-      expiresIn: otpResult.expiresIn || 300,
-    });
-  } catch (err) {
-    if (err.code === 'RATE_LIMIT_COOLDOWN') {
-      return res.status(429).json({
-        success: false,
-        code: 'RATE_LIMIT_COOLDOWN',
-        message: err.message,
-        secondsRemaining: err.secondsRemaining,
-      });
-    }
-    if (err.code === 'INVALID_PARENT_EMAIL') {
-      return res.status(400).json({
-        success: false,
-        code: 'INVALID_PARENT_EMAIL',
-        message: 'The registered parent email address is invalid.',
-      });
-    }
-    if (err.code === 'RESEND_NOT_CONFIGURED' || err.code === 'INVALID_SENDER') {
-      return res.status(500).json({
-        success: false,
-        code: err.code,
-        message: 'OTP email service is not properly configured on server.',
-      });
-    }
-    if (err.code === 'OTP_DELIVERY_FAILED' || err.code === 'RESEND_AUTH_FAILED' || err.code === 'INVALID_RECIPIENT') {
-      return res.status(502).json({
-        success: false,
-        code: err.code,
-        message: err.message || 'Unable to deliver OTP right now. Please try again later.',
-      });
-    }
-    next(err);
-  }
-};
-
-const verifyStudentOtpController = async (req, res, next) => {
-  try {
-    const reqId = req.headers['x-request-id'] || `OTP-VERIFY-${crypto.randomUUID().slice(0, 8)}`;
-    res.setHeader('X-Request-ID', reqId);
-    console.log(`[${reqId}] POST /api/auth/student/verify-otp hit`);
-
-    const { grNumber, otp } = req.body;
-    if (!grNumber || !otp) {
-      return res.status(400).json({
-        success: false,
-        code: 'INVALID_REQUEST',
-        message: 'GR Number and 6-digit OTP code are required.',
-      });
-    }
-
-    const cleanGr = String(grNumber).trim();
-    const formattedGr = cleanGr.toUpperCase().startsWith('DJMHS-GR-')
-      ? cleanGr.toUpperCase()
-      : `DJMHS-GR-${cleanGr.replace(/^DJMHS-GR-/i, '').padStart(6, '0')}`;
-
-    const student = await prisma.student.findFirst({
-      where: {
-        OR: [
-          { grNumber: cleanGr },
-          { grNumber: formattedGr },
-          { grNumber: { equals: cleanGr, mode: 'insensitive' } },
-        ],
-        deletedAt: null,
-      },
-    });
-
-    const canonicalGr = student ? student.grNumber : cleanGr;
-
-    // Verify OTP using database-backed OTP service
-    await verifyStudentOtp(canonicalGr, otp, reqId);
-
-    // Retrieve Student user account from PostgreSQL
-    const user = await prisma.user.findFirst({
-      where: {
-        OR: [
-          { identifier: canonicalGr },
-          { studentProfile: { grNumber: canonicalGr } },
-          { id: student?.userId },
-        ],
-      },
-      include: {
-        role: true,
-        studentProfile: { include: { division: { include: { standard: true } } } },
-      },
-    });
-
-    if (!user) {
-      return res.status(404).json({
-        success: false,
-        code: 'USER_NOT_FOUND',
-        message: 'Student user record not found.',
-      });
-    }
-
-    // Set isFirstLogin to false for student/parent OTP logins
-    if (user.isFirstLogin) {
-      await prisma.user.update({
-        where: { id: user.id },
-        data: { isFirstLogin: false },
-      });
-      user.isFirstLogin = false;
-    }
-
-    // Issue JWT Access & Refresh Token Session
-    const tokenPayload = { sub: user.id, role: user.role.name, identifier: user.identifier };
-    const accessToken = jwtUtils.generateAccessToken(tokenPayload);
-    const refreshToken = jwtUtils.generateRefreshToken(tokenPayload);
-
-    const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
-    await prisma.session.create({
-      data: {
-        userId: user.id,
-        token: accessToken,
-        refreshToken: refreshToken,
-        ipAddress: getClientIp(req),
-        expiresAt,
-      },
-    });
-
-    await prisma.auditLog.create({
-      data: {
-        userId: user.id,
-        actorName: user.identifier,
-        action: 'STUDENT_OTP_LOGIN_SUCCESS',
-        entity: 'USER',
-        entityId: user.id,
-        ipAddress: getClientIp(req),
-      },
-    });
-
-    res.status(200).json({
-      success: true,
-      message: 'Student OTP authentication successful.',
-      token: accessToken,
-      refreshToken: refreshToken,
-      user,
-    });
-  } catch (err) {
-    if (['INVALID_OTP', 'EXPIRED_OTP', 'MAX_ATTEMPTS_EXCEEDED', 'NO_ACTIVE_OTP'].includes(err.code)) {
-      return res.status(400).json({
-        success: false,
-        code: err.code,
-        message: err.message,
-        remainingAttempts: err.remainingAttempts,
-      });
-    }
-    next(err);
-  }
-};
-
 const testEmailController = async (req, res, next) => {
   try {
     const { to } = req.body;
@@ -667,7 +469,5 @@ module.exports = {
   revokeSession,
   firstTimeChangePassword,
   getCurrentUser,
-  requestStudentOtpController,
-  verifyStudentOtpController,
   testEmailController,
 };

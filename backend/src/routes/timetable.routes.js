@@ -1,12 +1,12 @@
 const express = require('express');
 const router = express.Router();
 const timetableController = require('../controllers/timetable.controller');
-const { authenticate } = require('../middleware/auth.middleware');
+const { authenticateAny } = require('../middleware/auth.middleware');
 const { authorizeRoles } = require('../middleware/rbac.middleware');
 
-router.use(authenticate);
+router.use(authenticateAny);
 
-router.get('/', authorizeRoles('ADMIN', 'TEACHER', 'STUDENT', 'PARENT'), timetableController.getTimetable);
+router.get('/', authorizeRoles('ADMIN', 'TEACHER', 'PARENT'), timetableController.getTimetable);
 router.post('/slot', authorizeRoles('ADMIN'), timetableController.setTimetableSlot);
 router.delete('/slot/:id', authorizeRoles('ADMIN'), timetableController.deleteTimetableSlot);
 router.delete('/clear-division/:divisionId', authorizeRoles('ADMIN'), timetableController.clearDivisionTimetable);

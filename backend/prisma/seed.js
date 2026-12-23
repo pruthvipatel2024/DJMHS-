@@ -39,18 +39,6 @@ async function main() {
     update: {},
     create: { name: 'TEACHER', description: 'Faculty Member' },
   });
-
-  const studentRole = await prisma.role.upsert({
-    where: { name: 'STUDENT' },
-    update: {},
-    create: { name: 'STUDENT', description: 'Enrolled Pupil' },
-  });
-
-  const parentRole = await prisma.role.upsert({
-    where: { name: 'PARENT' },
-    update: {},
-    create: { name: 'PARENT', description: 'Guardian' },
-  });
   console.log('✓ System Roles initialized.');
 
   // Password Hash for admin: "Password@123"

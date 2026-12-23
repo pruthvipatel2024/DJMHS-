@@ -1,20 +1,38 @@
 import React, { useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { GraduationCap, Users, CalendarCheck, Coins, ArrowLeft, Phone, Mail, Award, Clock, Edit } from 'lucide-react';
+import { GraduationCap, Users, CalendarCheck, Coins, ArrowLeft, Phone, Mail, Award, Clock, Edit, KeyRound, Copy, Check, QrCode, ShieldCheck, MessageCircle } from 'lucide-react';
 import api from '../../services/api';
 import LoadingSkeleton from '../../components/States/LoadingSkeleton';
+import Modal from '../../components/Modal/Modal';
 import { formatDate } from '../../utils/date.utils';
 import { getFullPhotoUrl } from '../../utils/photo.utils';
 import StudentFormModal from './StudentFormModal';
+import { useAuth } from '../auth/AuthContext';
+import { useTranslation } from 'react-i18next';
 
 const StudentProfilePage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
+  const { user } = useAuth();
+  const { t } = useTranslation();
+  const userRole = typeof user?.role === 'string' ? user.role : (user?.role?.name || '');
+  const isAdmin = userRole === 'ADMIN';
+
   const [student, setStudent] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [showEditModal, setShowEditModal] = useState(false);
   const [activeTab, setActiveTab] = useState<'personal' | 'parents' | 'history' | 'fees'>('personal');
   const [imageError, setImageError] = useState(false);
+  const [resettingParentId, setResettingParentId] = useState<string | null>(null);
+  const [generatedSetupInfo, setGeneratedSetupInfo] = useState<{
+    parentName: string;
+    setupUrl: string;
+    qrDataUrl: string;
+    expiresAt: string;
+  } | null>(null);
+  const [setupError, setSetupError] = useState<string | null>(null);
+  const [copiedSetupUrl, setCopiedSetupUrl] = useState(false);
+  const [copiedShareMsg, setCopiedShareMsg] = useState(false);
 
   useEffect(() => {
     const fetchStudent = async () => {
@@ -182,23 +200,81 @@ const StudentProfilePage: React.FC = () => {
             <h4 className="text-sm font-black text-slate-800 flex items-center gap-2">
               <Users className="w-4 h-4 text-primary-600" /> Registered Guardians (Parent Portal Enabled)
             </h4>
+
+            {setupError && (
+              <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-bold">
+                {setupError}
+              </div>
+            )}
+
             {parentList.length > 0 ? (
               <div className="space-y-3">
                 {parentList.map((rel: any, idx: number) => {
                   const p = rel.parent;
                   const parentName = p?.fatherName || p?.motherName || p?.guardianName || [p?.firstName, p?.lastName].filter(Boolean).join(' ') || 'Guardian';
+                  const targetKey = p?.id;
+                  const isTotpActive = Boolean(p?.totpEnabled);
                   return (
                     <div key={idx} className="p-5 rounded-xl border border-slate-200 bg-slate-50 flex flex-col md:flex-row md:items-center justify-between gap-4">
                       <div>
-                        <span className="px-2.5 py-0.5 rounded bg-primary-100 text-primary-800 text-[10px] font-black uppercase tracking-wide">
-                          {rel.relationship || p?.relationship || 'Guardian'} {rel.isPrimary ? '(Primary Contact)' : ''}
-                        </span>
-                        <h5 className="font-black text-slate-900 text-base mt-1">{parentName}</h5>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="px-2.5 py-0.5 rounded bg-primary-100 text-primary-800 text-[10px] font-black uppercase tracking-wide">
+                            {rel.relationship || p?.relationship || 'Guardian'} {rel.isPrimary ? '(Primary Contact)' : ''}
+                          </span>
+                          <span
+                            className={`px-2.5 py-0.5 rounded text-[10px] font-black uppercase tracking-wide flex items-center gap-1 ${
+                              isTotpActive
+                                ? 'bg-emerald-100 text-emerald-800'
+                                : 'bg-slate-200 text-slate-700'
+                            }`}
+                          >
+                            <ShieldCheck className="w-3 h-3" />
+                            {isTotpActive
+                              ? t('parent_auth_active', 'Authenticator Active')
+                              : t('parent_auth_not_set_up', 'Not Set Up')}
+                          </span>
+                        </div>
+                        <h5 className="font-black text-slate-900 text-base mt-1.5">{parentName}</h5>
                         {p?.address && <p className="text-xs text-slate-500 mt-1">Address: {p.address}</p>}
                       </div>
                       <div className="flex flex-wrap items-center gap-4 text-xs">
                         {p?.phone && <div className="flex items-center gap-1.5 text-slate-700 font-mono font-bold"><Phone className="w-4 h-4 text-primary-600" /> {p.phone}</div>}
                         {p?.email && <div className="flex items-center gap-1.5 text-slate-700 font-medium"><Mail className="w-4 h-4 text-primary-600" /> {p.email}</div>}
+                        {isAdmin && targetKey && (
+                          <button
+                            type="button"
+                            disabled={resettingParentId === targetKey}
+                            onClick={async () => {
+                              setResettingParentId(targetKey);
+                              setSetupError(null);
+                              try {
+                                const res = await api.post('/auth/parent-totp/admin/setup-link', {
+                                  parentId: p?.id,
+                                });
+                                setGeneratedSetupInfo({
+                                  parentName,
+                                  setupUrl: res.data?.data?.setupUrl || '',
+                                  qrDataUrl: res.data?.data?.qrDataUrl || '',
+                                  expiresAt: res.data?.data?.expiresAt || '',
+                                });
+                                setCopiedSetupUrl(false);
+                                setCopiedShareMsg(false);
+                              } catch (err: any) {
+                                setSetupError(err.response?.data?.message || 'Failed to generate Authenticator setup link.');
+                              } finally {
+                                setResettingParentId(null);
+                              }
+                            }}
+                            className="px-3.5 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 font-bold text-xs flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                          >
+                            <KeyRound className="w-3.5 h-3.5" />
+                            <span>
+                              {resettingParentId === targetKey
+                                ? 'Generating...'
+                                : t('parent_generate_reset_authenticator', 'Generate / Reset Authenticator')}
+                            </span>
+                          </button>
+                        )}
                       </div>
                     </div>
                   );
@@ -295,6 +371,89 @@ const StudentProfilePage: React.FC = () => {
         />
       )}
 
+      {generatedSetupInfo && (
+        <Modal
+          isOpen={Boolean(generatedSetupInfo)}
+          onClose={() => setGeneratedSetupInfo(null)}
+          title={`${t('parent_modal_title', 'Parent Authenticator Setup')} — ${generatedSetupInfo.parentName}`}
+          subtitle={t('parent_modal_subtitle', 'Scan this QR code in the school office or share the one-time link')}
+          maxWidth="lg"
+        >
+          <div className="space-y-5">
+            {generatedSetupInfo.qrDataUrl && (
+              <div className="flex flex-col items-center justify-center p-5 rounded-2xl bg-slate-50 border border-slate-200 space-y-2">
+                <img
+                  src={generatedSetupInfo.qrDataUrl}
+                  alt="Parent Authenticator Setup Link QR Code"
+                  className="w-48 h-48 rounded-xl bg-white p-2 border border-slate-200 shadow-xs"
+                />
+                <div className="flex items-center gap-1.5 text-xs font-bold text-slate-600">
+                  <QrCode className="w-4 h-4 text-primary-600" />
+                  <span>{t('parent_modal_scan_hint', 'Parent scans this QR with phone camera to open setup page')}</span>
+                </div>
+              </div>
+            )}
+
+            <div className="space-y-1.5">
+              <label className="text-[11px] font-bold uppercase tracking-wider text-slate-600 block">
+                {t('parent_modal_link_label', 'One-Time Setup Link')}
+              </label>
+              <div className="flex items-center gap-2">
+                <code className="flex-1 px-3 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-mono text-slate-800 break-all">
+                  {generatedSetupInfo.setupUrl}
+                </code>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    try {
+                      await navigator.clipboard.writeText(generatedSetupInfo.setupUrl);
+                      setCopiedSetupUrl(true);
+                      setTimeout(() => setCopiedSetupUrl(false), 2500);
+                    } catch {}
+                  }}
+                  className="px-3.5 py-2.5 rounded-xl bg-primary-600 hover:bg-primary-700 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer shrink-0"
+                >
+                  {copiedSetupUrl ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
+                  <span>{copiedSetupUrl ? 'Copied' : 'Copy'}</span>
+                </button>
+              </div>
+              <p className="text-[11px] text-amber-700 font-semibold">
+                {t('parent_modal_expiry_note', 'Valid for 15 minutes. Confirming setup replaces any previous Authenticator device.')}
+              </p>
+            </div>
+
+            <div className="pt-2 border-t border-slate-100 flex flex-wrap items-center justify-between gap-3">
+              <button
+                type="button"
+                onClick={async () => {
+                  const shareText = `DJMHS Parent Portal Authenticator Setup:\nOpen this one-time link within 15 minutes to activate your Authenticator App:\n${generatedSetupInfo.setupUrl}`;
+                  try {
+                    await navigator.clipboard.writeText(shareText);
+                    setCopiedShareMsg(true);
+                    setTimeout(() => setCopiedShareMsg(false), 2500);
+                  } catch {}
+                }}
+                className="px-4 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+              >
+                {copiedShareMsg ? <Check className="w-4 h-4" /> : <MessageCircle className="w-4 h-4" />}
+                <span>
+                  {copiedShareMsg
+                    ? t('parent_modal_share_msg_copied', 'WhatsApp / SMS Message Copied')
+                    : t('parent_modal_share_msg_btn', 'Copy WhatsApp / SMS Message')}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setGeneratedSetupInfo(null)}
+                className="px-4 py-2 rounded-xl border border-slate-300 text-xs font-bold text-slate-700 hover:bg-slate-50 cursor-pointer"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </Modal>
+      )}
     </div>
   );
 };

@@ -13,6 +13,7 @@ import PortalLayout from './layouts/PortalLayout';
 
 // Lazy Loaded Pages for Instant 0-Latency Code-Splitting
 const LoginPage = lazy(() => import('./features/auth/LoginPage'));
+const ParentSetupAuthenticatorPage = lazy(() => import('./features/auth/ParentSetupAuthenticatorPage'));
 const AdminDashboard = lazy(() => import('./features/dashboard/AdminDashboard'));
 const TeacherDashboard = lazy(() => import('./features/dashboard/TeacherDashboard'));
 const PortalDashboard = lazy(() => import('./features/dashboard/PortalDashboard'));
@@ -81,6 +82,7 @@ const App: React.FC = () => {
 
         {/* Public Routes */}
         <Route path="/login" element={<LoginPage />} />
+        <Route path="/parent/setup-authenticator" element={<ParentSetupAuthenticatorPage />} />
 
         {/* ADMIN CONSOLE ROUTE BRANCH */}
         <Route

@@ -3,6 +3,7 @@ const router = express.Router();
 
 // Import Feature Route Modules
 const authRoutes = require('./auth.routes');
+const parentTotpRoutes = require('./parentTotp.routes');
 const dashboardRoutes = require('./dashboard.routes');
 const staffRoutes = require('./staff.routes');
 const studentRoutes = require('./student.routes');
@@ -44,6 +45,7 @@ router.get('/', (req, res) => {
 });
 
 // Mount Modules
+router.use('/auth/parent-totp', parentTotpRoutes);
 router.use('/auth', authRoutes);
 router.use('/admin', adminRoutes);
 router.use('/dashboard', dashboardRoutes);

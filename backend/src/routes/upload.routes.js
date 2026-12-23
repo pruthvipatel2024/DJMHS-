@@ -1,12 +1,12 @@
 const express = require('express');
 const router = express.Router();
 const prisma = require('../config/db');
-const { authenticate } = require('../middleware/auth.middleware');
+const { authenticateAny } = require('../middleware/auth.middleware');
 const { authorizeRoles } = require('../middleware/rbac.middleware');
 const { upload } = require('../middleware/upload.middleware');
 const { uploadMediaAsset, deleteMediaAsset } = require('../services/cloudinary.service');
 
-router.use(authenticate);
+router.use(authenticateAny);
 
 /**
  * Standalone photo upload endpoint for Student and Staff photo management
@@ -87,7 +87,7 @@ router.post('/document', authorizeRoles('ADMIN', 'TEACHER'), upload.single('file
 /**
  * List documents for a Student, Staff, Complaint, or Inquiry
  */
-router.get('/documents/:ownerType/:ownerId', authorizeRoles('ADMIN', 'TEACHER', 'STUDENT', 'PARENT'), async (req, res, next) => {
+router.get('/documents/:ownerType/:ownerId', authorizeRoles('ADMIN', 'TEACHER', 'PARENT'), async (req, res, next) => {
   try {
     const { ownerType, ownerId } = req.params;
     const docs = await prisma.document.findMany({

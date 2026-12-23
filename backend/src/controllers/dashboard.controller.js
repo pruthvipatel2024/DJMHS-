@@ -365,7 +365,7 @@ const getTeacherDashboard = async (req, res, next) => {
 const getPortalDashboard = async (req, res, next) => {
   try {
     const { studentId } = req.query;
-    let targetStudentId = studentId || req.user.studentProfile?.id;
+    let targetStudentId = studentId;
 
     if (!targetStudentId && req.user.role.name === 'PARENT') {
       const parentRel = await prisma.studentParentMapping.findFirst({

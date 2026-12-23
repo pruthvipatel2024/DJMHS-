@@ -14,8 +14,6 @@ datasource db {
 enum RoleType {
   ADMIN
   TEACHER
-  STUDENT
-  PARENT
 }
 
 model Role {
@@ -68,16 +66,11 @@ model User {
   sessions            Session[]
   auditLogs           AuditLog[]     @relation("UserAuditLogs")
   staffProfile        Staff?
-  studentProfile      Student?
-  parentProfile       Parent?
   createdAt           DateTime       @default(now())
   updatedAt           DateTime       @updatedAt
   deletedAt           DateTime?
 
   @@index([roleId])
-  @@index([identifier])
-  @@index([email])
-  @@index([phone])
   @@index([deletedAt])
 }
 
@@ -297,8 +290,6 @@ enum StudentStatus {
 
 model Student {
   id               String                   @id @default(uuid())
-  userId           String                   @unique
-  user             User                     @relation(fields: [userId], references: [id], onDelete: Cascade)
   grNumber         String                   @unique // Permanent Immutable ID: SDJM-GR-000001
   rollNumber       String // Annual class scoped sequence (e.g., "01", "24")
   firstName        String
@@ -327,26 +318,53 @@ model Student {
 
   @@unique([divisionId, rollNumber, status]) // Roll no unique per active division
   @@index([divisionId])
-  @@index([grNumber])
   @@index([status, deletedAt])
 }
 
 model Parent {
-  id           String                 @id @default(uuid())
-  userId       String                 @unique
-  user         User                   @relation(fields: [userId], references: [id], onDelete: Cascade)
-  fatherName   String?
-  motherName   String?
-  guardianName String?
-  occupation   String?
-  phone        String                 @unique
-  email        String?
-  address      String
-  relationship String                 @default("Father") // Father, Mother, Guardian
-  students     StudentParentMapping[]
-  createdAt    DateTime               @default(now())
-  updatedAt    DateTime               @updatedAt
-  deletedAt    DateTime?
+  id                String                 @id @default(uuid())
+  fatherName        String?
+  motherName        String?
+  guardianName      String?
+  occupation        String?
+  phone             String                 @unique
+  email             String?                @unique
+  address           String
+  relationship      String                 @default("Father") // Father, Mother, Guardian
+  preferredLanguage String                 @default("en")
+  isActive          Boolean                @default(true)
+  totpSecretEnc     String?
+  totpEnabled       Boolean                @default(false)
+  totpSetupToken    String?
+  totpSetupExpires  DateTime?
+  totpLastUsedStep  Int?
+  totpRecoveryCodes Json?
+  totpFailedCount   Int                    @default(0)
+  totpLockedUntil   DateTime?
+  sessions          ParentSession[]
+  students          StudentParentMapping[]
+  createdAt         DateTime               @default(now())
+  updatedAt         DateTime               @updatedAt
+  deletedAt         DateTime?
+
+  @@index([totpSetupToken])
+  @@index([deletedAt])
+}
+
+model ParentSession {
+  id           String   @id @default(uuid())
+  parentId     String
+  parent       Parent   @relation(fields: [parentId], references: [id], onDelete: Cascade)
+  token        String   @unique
+  refreshToken String   @unique
+  device       String?
+  ipAddress    String?
+  expiresAt    DateTime
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@index([parentId])
+  @@index([parentId, expiresAt])
 }
 
 model StudentParentMapping {
@@ -831,19 +849,4 @@ model ImportJob {
   errorReportUrl String?
   createdAt      DateTime     @default(now())
   updatedAt      DateTime     @updatedAt
-}
-
-model StudentOtp {
-  id         String    @id @default(uuid())
-  grNumber   String    @unique
-  otpHash    String
-  expiresAt  DateTime
-  attempts   Int       @default(0)
-  lastSentAt DateTime  @default(now())
-  consumedAt DateTime?
-  createdAt  DateTime  @default(now())
-  updatedAt  DateTime  @updatedAt
-
-  @@index([grNumber])
-  @@index([expiresAt])
 }

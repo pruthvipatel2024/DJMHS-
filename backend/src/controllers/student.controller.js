@@ -48,54 +48,12 @@ const getAllStudents = async (req, res, next) => {
       ];
     }
 
-    // Only run user->student auto-reconciliation when explicitly requested
-    if (reconcile === 'true') {
-      const studentRole = await prisma.role.findUnique({ where: { name: 'STUDENT' } });
-      if (studentRole) {
-        const unlinkedStudentUsers = await prisma.user.findMany({
-          where: {
-            roleId: studentRole.id,
-            deletedAt: null,
-            studentProfile: null,
-          },
-        });
-
-        if (unlinkedStudentUsers.length > 0) {
-          let defaultDiv = await prisma.division.findFirst();
-          if (defaultDiv) {
-            for (const u of unlinkedStudentUsers) {
-              const count = await prisma.student.count();
-              const grNumber = `DJMHS-GR-${(count + 1).toString().padStart(6, '0')}`;
-              const cleanId = (u.email || u.identifier || 'enrolled.student').split('@')[0];
-              const parts = cleanId.split('.');
-              const firstName = parts[0] ? (parts[0].charAt(0).toUpperCase() + parts[0].slice(1)) : 'Enrolled';
-              const lastName = parts[1] ? (parts[1].charAt(0).toUpperCase() + parts[1].slice(1)) : 'Student';
-
-              await prisma.student.create({
-                data: {
-                  userId: u.id,
-                  grNumber,
-                  rollNumber: String(count + 1),
-                  firstName,
-                  lastName,
-                  gender: 'Male',
-                  dob: new Date('2010-01-01'),
-                  divisionId: defaultDiv.id,
-                },
-              }).catch(() => {});
-            }
-          }
-        }
-      }
-    }
-
     const parsedLimit = limit ? Math.min(Math.max(parseInt(limit, 10) || 50, 1), 200) : undefined;
     const parsedPage = page ? Math.max(parseInt(page, 10) || 1, 1) : 1;
     const skip = parsedLimit ? (parsedPage - 1) * parsedLimit : undefined;
 
     const studentSelect = {
       id: true,
-      userId: true,
       grNumber: true,
       rollNumber: true,
       firstName: true,
@@ -126,12 +84,11 @@ const getAllStudents = async (req, res, next) => {
               guardianName: true,
               phone: true,
               email: true,
-              user: { select: { phone: true, email: true } },
+              totpEnabled: true,
             },
           },
         },
       },
-      user: { select: { isActive: true, email: true } },
     };
 
     const [students, totalCount] = await Promise.all([
@@ -177,7 +134,26 @@ const getStudentById = async (req, res, next) => {
       where: { id },
       include: {
         division: { include: { standard: true } },
-        parents: { include: { parent: { include: { user: true } } } },
+        parents: {
+          include: {
+            parent: {
+              select: {
+                id: true,
+                fatherName: true,
+                motherName: true,
+                guardianName: true,
+                occupation: true,
+                phone: true,
+                email: true,
+                address: true,
+                relationship: true,
+                isActive: true,
+                totpEnabled: true,
+                preferredLanguage: true,
+              },
+            },
+          },
+        },
         feeInstallments: true,
         promotions: {
           include: {
@@ -232,11 +208,6 @@ const createStudent = async (req, res, next) => {
       existingStudent = await prisma.student.findUnique({ where: { grNumber } });
     }
 
-    const studentRole = await prisma.role.findUnique({ where: { name: 'STUDENT' } });
-    const parentRole = await prisma.role.findUnique({ where: { name: 'PARENT' } });
-    const defaultPassword = 'Password@123';
-    const passwordHash = await hashPassword(defaultPassword);
-
     let photoAsset = null;
     if (req.file) {
       photoAsset = await uploadMediaAsset(req.file.path, 'djmhs_students');
@@ -284,20 +255,9 @@ const createStudent = async (req, res, next) => {
     }
 
     const result = await prisma.$transaction(async (tx) => {
-      // Create Student User profile
-      const studentUser = await tx.user.create({
-        data: {
-          identifier: grNumber,
-          passwordHash: passwordHash,
-          roleId: studentRole.id,
-          isFirstLogin: true,
-        },
-      });
-
-      // Create Student profile
+      // Create Student profile (no User login for students)
       const student = await tx.student.create({
         data: {
-          userId: studentUser.id,
           grNumber,
           rollNumber: targetRoll,
           firstName,
@@ -311,12 +271,13 @@ const createStudent = async (req, res, next) => {
         include: { division: { include: { standard: true } } },
       });
 
-      // 2. Multi-Child Parent Linkage Logic per PRD Chapter 4 & 9
+      // 2. Multi-Child Parent Linkage Logic (independent Parent table for TOTP auth)
       let parent = null;
       let isNewParent = false;
       if (parentPhone || parentEmail) {
         parent = await tx.parent.findFirst({
           where: {
+            deletedAt: null,
             OR: [
               ...(parentPhone ? [{ phone: parentPhone }] : []),
               ...(parentEmail ? [{ email: parentEmail }] : [])
@@ -327,34 +288,8 @@ const createStudent = async (req, res, next) => {
 
       if (!parent) {
         isNewParent = true;
-        const cleanPhone = (parentPhone && parentPhone.trim()) ? parentPhone.trim() : null;
+        const cleanPhone = (parentPhone && parentPhone.trim()) ? parentPhone.trim() : `P-${Date.now()}`;
         const cleanEmail = (parentEmail && parentEmail.trim()) ? parentEmail.trim() : null;
-        const pIdentifier = cleanEmail || cleanPhone || `parent_${grNumber.toLowerCase()}`;
-
-        let existingParentUser = await tx.user.findFirst({
-          where: {
-            OR: [
-              { identifier: pIdentifier },
-              ...(cleanEmail ? [{ email: cleanEmail }] : []),
-              ...(cleanPhone ? [{ phone: cleanPhone }] : [])
-            ]
-          }
-        });
-
-        let parentUserId = existingParentUser ? existingParentUser.id : null;
-        if (!parentUserId) {
-          const parentUser = await tx.user.create({
-            data: {
-              identifier: pIdentifier,
-              email: cleanEmail,
-              phone: cleanPhone,
-              passwordHash: passwordHash,
-              roleId: parentRole.id,
-              isFirstLogin: true,
-            },
-          });
-          parentUserId = parentUser.id;
-        }
 
         const parentFullName = [parentFirstName, parentLastName].filter(Boolean).join(' ') || 'Guardian';
         const rel = (relationship || 'Father').trim();
@@ -364,7 +299,6 @@ const createStudent = async (req, res, next) => {
 
         parent = await tx.parent.create({
           data: {
-            userId: parentUserId,
             fatherName: (!isMother && !isGuardian) ? parentFullName : (parentFirstName || 'Father'),
             motherName: isMother ? parentFullName : null,
             guardianName: isGuardian ? parentFullName : null,
@@ -480,7 +414,26 @@ const updateStudent = async (req, res, next) => {
       const existingStudent = await tx.student.findUnique({
         where: { id },
         include: {
-          parents: { include: { parent: { include: { user: true } } } },
+          parents: {
+          include: {
+            parent: {
+              select: {
+                id: true,
+                fatherName: true,
+                motherName: true,
+                guardianName: true,
+                occupation: true,
+                phone: true,
+                email: true,
+                address: true,
+                relationship: true,
+                isActive: true,
+                totpEnabled: true,
+                preferredLanguage: true,
+              },
+            },
+          },
+        },
         },
       });
 
@@ -493,7 +446,26 @@ const updateStudent = async (req, res, next) => {
         data: studentData,
         include: {
           division: { include: { standard: true } },
-          parents: { include: { parent: { include: { user: true } } } },
+          parents: {
+          include: {
+            parent: {
+              select: {
+                id: true,
+                fatherName: true,
+                motherName: true,
+                guardianName: true,
+                occupation: true,
+                phone: true,
+                email: true,
+                address: true,
+                relationship: true,
+                isActive: true,
+                totpEnabled: true,
+                preferredLanguage: true,
+              },
+            },
+          },
+        },
         },
       });
 
@@ -533,23 +505,6 @@ const updateStudent = async (req, res, next) => {
           });
         }
 
-        // Update Parent's User account if phone or email changed
-        if (parentRecord.userId && (cleanPhone || cleanEmail)) {
-          const userUpdateData = {};
-          if (cleanPhone) {
-            userUpdateData.phone = cleanPhone;
-            if (!parentRecord.email && !cleanEmail) userUpdateData.identifier = cleanPhone;
-          }
-          if (cleanEmail) {
-            userUpdateData.email = cleanEmail;
-            userUpdateData.identifier = cleanEmail;
-          }
-          await tx.user.update({
-            where: { id: parentRecord.userId },
-            data: userUpdateData,
-          }).catch((err) => console.warn('Parent user update warning:', err.message));
-        }
-
         if (rel) {
           await tx.studentParentMapping.updateMany({
             where: { studentId: id, parentId },
@@ -562,6 +517,7 @@ const updateStudent = async (req, res, next) => {
         if (cleanPhone || cleanEmail) {
           parent = await tx.parent.findFirst({
             where: {
+              deletedAt: null,
               OR: [
                 ...(cleanPhone ? [{ phone: cleanPhone }] : []),
                 ...(cleanEmail ? [{ email: cleanEmail }] : []),
@@ -571,40 +527,8 @@ const updateStudent = async (req, res, next) => {
         }
 
         if (!parent) {
-          const parentRole = await tx.role.findUnique({ where: { name: 'PARENT' } });
-          const defaultPassword = 'Password@123';
-          const defaultPasswordHash = await hashPassword(defaultPassword);
-          const pIdentifier = cleanEmail || cleanPhone || `parent_${updatedStudent.grNumber.toLowerCase()}`;
-
-          let existingParentUser = await tx.user.findFirst({
-            where: {
-              OR: [
-                { identifier: pIdentifier },
-                ...(cleanEmail ? [{ email: cleanEmail }] : []),
-                ...(cleanPhone ? [{ phone: cleanPhone }] : []),
-              ],
-            },
-          });
-
-          let parentUserId = existingParentUser ? existingParentUser.id : null;
-          if (!parentUserId && parentRole) {
-            const parentUser = await tx.user.create({
-              data: {
-                identifier: pIdentifier,
-                email: cleanEmail,
-                phone: cleanPhone,
-                passwordHash: defaultPasswordHash,
-                roleId: parentRole.id,
-                isActive: true,
-                isFirstLogin: true,
-              },
-            });
-            parentUserId = parentUser.id;
-          }
-
           parent = await tx.parent.create({
             data: {
-              userId: parentUserId,
               fatherName: (!isMother && !isGuardian) ? (parentFullName || 'Father') : null,
               motherName: isMother ? (parentFullName || 'Mother') : null,
               guardianName: isGuardian ? (parentFullName || 'Guardian') : null,
@@ -632,7 +556,26 @@ const updateStudent = async (req, res, next) => {
         where: { id },
         include: {
           division: { include: { standard: true } },
-          parents: { include: { parent: { include: { user: true } } } },
+          parents: {
+          include: {
+            parent: {
+              select: {
+                id: true,
+                fatherName: true,
+                motherName: true,
+                guardianName: true,
+                occupation: true,
+                phone: true,
+                email: true,
+                address: true,
+                relationship: true,
+                isActive: true,
+                totpEnabled: true,
+                preferredLanguage: true,
+              },
+            },
+          },
+        },
         },
       });
     });
@@ -653,20 +596,13 @@ const deleteStudent = async (req, res, next) => {
     const student = await prisma.student.findUnique({ where: { id } });
     if (!student) return res.status(404).json({ success: false, error: 'Not found' });
 
-    await prisma.$transaction(async (tx) => {
-      await tx.student.update({
-        where: { id },
-        data: { status: 'DEACTIVATED', deletedAt: new Date() },
-      });
-      await tx.user.update({
-        where: { id: student.userId },
-        data: { isActive: false, deletedAt: new Date() },
-      });
-      await tx.session.deleteMany({ where: { userId: student.userId } });
+    await prisma.student.update({
+      where: { id },
+      data: { status: 'INACTIVE', deletedAt: new Date() },
     });
 
     invalidateStudentCaches();
-    res.status(200).json({ success: true, message: 'Student withdrawn from institutional roster and active login sessions revoked.' });
+    res.status(200).json({ success: true, message: 'Student withdrawn from institutional roster.' });
   } catch (err) {
     next(err);
   }
@@ -872,10 +808,6 @@ const confirmStudentImport = async (req, res, next) => {
       return res.status(400).json({ success: false, error: 'No Rows', message: 'No valid rows provided for import.' });
     }
 
-    const studentRole = await prisma.role.findUnique({ where: { name: 'STUDENT' } });
-    const parentRole = await prisma.role.findUnique({ where: { name: 'PARENT' } });
-    const defaultPasswordHash = await hashPassword('Password@123');
-
     let importedCount = 0;
     await prisma.$transaction(async (tx) => {
       for (const row of rows) {
@@ -886,22 +818,9 @@ const confirmStudentImport = async (req, res, next) => {
           grNumber = `DJMHS-GR-${(totalCount + importedCount + 1).toString().padStart(6, '0')}`;
         }
 
-        // Create student user
-        const studentUser = await tx.user.create({
-          data: {
-            identifier: grNumber,
-            email: `${grNumber.toLowerCase()}@sdjmt-student.edu.in`,
-            passwordHash: defaultPasswordHash,
-            roleId: studentRole.id,
-            isActive: true,
-            isFirstLogin: true,
-          },
-        });
-
-        // Create student record
+        // Create student record (no User login)
         const student = await tx.student.create({
           data: {
-            userId: studentUser.id,
             grNumber,
             rollNumber: row.rollNumber || '01',
             firstName: row.firstName,
@@ -915,36 +834,25 @@ const confirmStudentImport = async (req, res, next) => {
 
         // Parent linkage
         if (row.parentPhone) {
-          let parentUser = await tx.user.findFirst({
-            where: { phone: row.parentPhone },
+          let parentRecord = await tx.parent.findFirst({
+            where: {
+              deletedAt: null,
+              OR: [
+                { phone: row.parentPhone },
+                ...(row.parentEmail ? [{ email: row.parentEmail }] : []),
+              ],
+            },
           });
 
-          let parentRecord;
-          if (!parentUser) {
-            parentUser = await tx.user.create({
-              data: {
-                identifier: row.parentPhone,
-                phone: row.parentPhone,
-                email: row.parentEmail || null,
-                passwordHash: defaultPasswordHash,
-                roleId: parentRole.id,
-                isActive: true,
-              },
-            });
-
+          if (!parentRecord) {
             parentRecord = await tx.parent.create({
               data: {
-                userId: parentUser.id,
                 fatherName: row.fatherName || 'Guardian',
                 motherName: row.motherName || '',
                 phone: row.parentPhone,
                 email: row.parentEmail || null,
                 address: row.address || 'Bhavnagar, Gujarat',
               },
-            });
-          } else {
-            parentRecord = await tx.parent.findUnique({
-              where: { userId: parentUser.id },
             });
           }
 

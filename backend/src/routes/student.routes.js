@@ -1,16 +1,16 @@
 const express = require('express');
 const router = express.Router();
 const studentController = require('../controllers/student.controller');
-const { authenticate } = require('../middleware/auth.middleware');
+const { authenticateAny } = require('../middleware/auth.middleware');
 const { authorizeRoles } = require('../middleware/rbac.middleware');
 const { upload } = require('../middleware/upload.middleware');
 
-router.use(authenticate);
+router.use(authenticateAny);
 
 // Roster views open to Admin and Teachers
 router.get('/', authorizeRoles('ADMIN', 'TEACHER'), studentController.getAllStudents);
 router.get('/export', authorizeRoles('ADMIN', 'TEACHER'), studentController.exportStudentsToExcel);
-router.get('/:id', authorizeRoles('ADMIN', 'TEACHER', 'PARENT', 'STUDENT'), studentController.getStudentById);
+router.get('/:id', authorizeRoles('ADMIN', 'TEACHER', 'PARENT'), studentController.getStudentById);
 
 // Admissions and mutations restricted to Admin executive
 router.post('/', authorizeRoles('ADMIN'), upload.single('photo'), studentController.createStudent);

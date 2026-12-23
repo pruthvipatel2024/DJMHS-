@@ -18,8 +18,8 @@ const getTimetable = async (req, res, next) => {
     else if (staffId) where.staffId = staffId;
     else if (req.user.role.name === 'TEACHER' && req.user.staffProfile) {
       where.staffId = req.user.staffProfile.id;
-    } else if (req.user.role.name === 'STUDENT' && req.user.studentProfile) {
-      where.divisionId = req.user.studentProfile.divisionId;
+    } else if (req.user.role.name === 'PARENT' && req.user.parentProfile?.students?.[0]?.student?.divisionId) {
+      where.divisionId = req.user.parentProfile.students[0].student.divisionId;
     }
 
     const entries = await prisma.timetable.findMany({

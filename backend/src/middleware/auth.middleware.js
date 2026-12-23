@@ -1,8 +1,7 @@
 const jwtUtils = require('../utils/jwt.utils');
 const prisma = require('../config/db');
 
-// In-memory session cache to avoid expensive 6-table joins on every single HTTP request
-// Reduces authentication overhead from ~350ms to 0ms for active sessions
+// In-memory session cache to avoid expensive joins on every single HTTP request
 const sessionCache = new Map();
 const SESSION_CACHE_TTL_MS = 60 * 1000; // 60 seconds
 
@@ -44,29 +43,59 @@ const findSessionWithRetry = async (queryArgs) => {
   }
 };
 
+const findParentSessionWithRetry = async (queryArgs) => {
+  try {
+    return await prisma.parentSession.findUnique(queryArgs);
+  } catch (err) {
+    if (isTransientDbError(err)) {
+      console.warn('[Auth] Transient PostgreSQL error on parent session lookup, retrying in 500ms:', err.code || err.message);
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      return await prisma.parentSession.findUnique(queryArgs);
+    }
+    throw err;
+  }
+};
+
+const extractAndVerifyBearer = (req, res) => {
+  const authHeader = req.headers.authorization;
+  if (!authHeader || !authHeader.startsWith('Bearer ')) {
+    res.status(401).json({ success: false, error: 'Unauthorized', message: 'Missing or invalid authentication token.' });
+    return null;
+  }
+  const token = authHeader.split(' ')[1];
+  const decoded = jwtUtils.verifyAccessToken(token);
+  if (!decoded) {
+    invalidateSessionCache(token);
+    res.status(401).json({ success: false, error: 'Token Expired or Invalid', message: 'Please sign in again to continue.' });
+    return null;
+  }
+  return { token, decoded };
+};
+
+/**
+ * Staff / Admin authentication (STRICTLY actorType: 'STAFF' -> prisma.session -> prisma.user)
+ */
 const authenticate = async (req, res, next) => {
   try {
-    const authHeader = req.headers.authorization;
-    if (!authHeader || !authHeader.startsWith('Bearer ')) {
-      return res.status(401).json({ success: false, error: 'Unauthorized', message: 'Missing or invalid authentication token.' });
+    const verified = extractAndVerifyBearer(req, res);
+    if (!verified) return;
+    const { token, decoded } = verified;
+
+    if (decoded.actorType !== 'STAFF') {
+      return res.status(403).json({
+        success: false,
+        error: 'Access Denied',
+        message: 'Staff or Administrator credentials are required for this endpoint.',
+      });
     }
 
-    const token = authHeader.split(' ')[1];
-    const decoded = jwtUtils.verifyAccessToken(token);
-    if (!decoded) {
-      invalidateSessionCache(token);
-      return res.status(401).json({ success: false, error: 'Token Expired or Invalid', message: 'Please sign in again to continue.' });
-    }
-
-    // 1. Check in-memory cache first for instant 0ms auth response
     const now = Date.now();
-    const cached = sessionCache.get(token);
+    const cached = sessionCache.get(`STAFF:${token}`);
     let session = null;
 
     if (cached && now < cached.expiresAt) {
       session = cached.session;
     } else {
-      // 2. Query database (with transient-error retry) and cache the session profile
       session = await findSessionWithRetry({
         where: { token },
         include: {
@@ -78,22 +107,18 @@ const authenticate = async (req, res, next) => {
                   department: true,
                   classTeaching: {
                     include: {
-                      division: {
-                        include: { standard: true },
-                      },
+                      division: { include: { standard: true } },
                     },
                   },
                 },
               },
-              studentProfile: { include: { division: { include: { standard: true } } } },
-              parentProfile: { include: { students: { include: { student: true } } } },
             },
           },
         },
       });
 
       if (session) {
-        sessionCache.set(token, {
+        sessionCache.set(`STAFF:${token}`, {
           session,
           expiresAt: now + SESSION_CACHE_TTL_MS,
         });
@@ -101,19 +126,16 @@ const authenticate = async (req, res, next) => {
     }
 
     if (!session || new Date(session.expiresAt) < new Date()) {
-      invalidateSessionCache(token);
+      invalidateSessionCache(`STAFF:${token}`);
       return res.status(401).json({ success: false, error: 'Session Expired', message: 'Your session has ended. Please log back in.' });
     }
 
     const user = session.user;
-
-    // Check account active status
-    if (!user.isActive || user.deletedAt !== null) {
-      invalidateSessionCache(token);
+    if (!user || !user.isActive || user.deletedAt !== null) {
+      invalidateSessionCache(`STAFF:${token}`);
       return res.status(403).json({ success: false, error: 'Account Deactivated', message: 'Your account has been deactivated. Contact Administrator.' });
     }
 
-    // Check temporary Account Lockout (5 consecutive failures lock for 15 min per PRD Chapter 1.8)
     if (user.isLocked && user.lockUntil && new Date(user.lockUntil) > new Date()) {
       const remainMinutes = Math.ceil((new Date(user.lockUntil).getTime() - Date.now()) / 60000);
       return res.status(423).json({
@@ -123,7 +145,6 @@ const authenticate = async (req, res, next) => {
       });
     }
 
-    // Check enforced password change on first login for Staff (Admin/Teacher) only
     const roleName = user.role?.name;
     const isStaffRole = roleName === 'ADMIN' || roleName === 'TEACHER';
 
@@ -141,13 +162,113 @@ const authenticate = async (req, res, next) => {
       });
     }
 
-    // Attach verified user and active role scope to request object
     req.user = user;
+    req.actorType = 'STAFF';
     req.sessionToken = token;
     next();
   } catch (error) {
     next(error);
   }
+};
+
+/**
+ * Parent authentication (STRICTLY actorType: 'PARENT' -> prisma.parentSession -> prisma.parent)
+ */
+const authenticateParent = async (req, res, next) => {
+  try {
+    const verified = extractAndVerifyBearer(req, res);
+    if (!verified) return;
+    const { token, decoded } = verified;
+
+    if (decoded.actorType !== 'PARENT') {
+      return res.status(403).json({
+        success: false,
+        error: 'Access Denied',
+        message: 'Parent portal credentials are required for this endpoint.',
+      });
+    }
+
+    const now = Date.now();
+    const cached = sessionCache.get(`PARENT:${token}`);
+    let parentSession = null;
+
+    if (cached && now < cached.expiresAt) {
+      parentSession = cached.session;
+    } else {
+      parentSession = await findParentSessionWithRetry({
+        where: { token },
+        include: {
+          parent: {
+            include: {
+              students: {
+                include: {
+                  student: {
+                    include: { division: { include: { standard: true } } },
+                  },
+                },
+              },
+            },
+          },
+        },
+      });
+
+      if (parentSession) {
+        sessionCache.set(`PARENT:${token}`, {
+          session: parentSession,
+          expiresAt: now + SESSION_CACHE_TTL_MS,
+        });
+      }
+    }
+
+    if (!parentSession || new Date(parentSession.expiresAt) < new Date()) {
+      invalidateSessionCache(`PARENT:${token}`);
+      return res.status(401).json({ success: false, error: 'Session Expired', message: 'Your session has ended. Please sign in again.' });
+    }
+
+    const parent = parentSession.parent;
+    if (!parent || !parent.isActive || parent.deletedAt !== null) {
+      invalidateSessionCache(`PARENT:${token}`);
+      return res.status(403).json({ success: false, error: 'Account Deactivated', message: 'Your guardian account is inactive. Contact the school office.' });
+    }
+
+    const { totpSecretEnc, totpSetupToken, totpSetupExpires, totpRecoveryCodes, ...safeParent } = parent;
+
+    req.parent = safeParent;
+    req.actorType = 'PARENT';
+    req.sessionToken = token;
+    // Normalized request identity for shared portal controllers
+    req.user = {
+      id: safeParent.id,
+      identifier: safeParent.email || safeParent.phone,
+      preferredLanguage: safeParent.preferredLanguage || 'en',
+      role: { name: 'PARENT' },
+      parentProfile: safeParent,
+    };
+    next();
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * Shared portal/read authentication: dispatches strictly by actorType ('STAFF' vs 'PARENT').
+ */
+const authenticateAny = async (req, res, next) => {
+  const verified = extractAndVerifyBearer(req, res);
+  if (!verified) return;
+  const { decoded } = verified;
+
+  if (decoded.actorType === 'PARENT') {
+    return authenticateParent(req, res, next);
+  }
+  if (decoded.actorType === 'STAFF') {
+    return authenticate(req, res, next);
+  }
+  return res.status(401).json({
+    success: false,
+    error: 'Unauthorized',
+    message: 'Unrecognized session actor type. Please sign in again.',
+  });
 };
 
 const authorize = (allowedRoles = []) => {
@@ -168,4 +289,10 @@ const authorize = (allowedRoles = []) => {
   };
 };
 
-module.exports = { authenticate, authorize, invalidateSessionCache };
+module.exports = {
+  authenticate,
+  authenticateParent,
+  authenticateAny,
+  authorize,
+  invalidateSessionCache,
+};

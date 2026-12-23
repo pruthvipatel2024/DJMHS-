@@ -367,8 +367,8 @@ const getStudentResult = async (req, res, next) => {
 
     let targetStudentId = studentId;
     if (!targetStudentId) {
-      if (req.user?.studentProfile?.id) {
-        targetStudentId = req.user.studentProfile.id;
+      if (req.user?.parentProfile?.students?.[0]?.studentId) {
+        targetStudentId = req.user.parentProfile.students[0].studentId;
       } else {
         const firstStd = await prisma.student.findFirst({ where: { status: 'ACTIVE', deletedAt: null } });
         targetStudentId = firstStd?.id;

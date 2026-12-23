@@ -1,11 +1,13 @@
 const express = require('express');
 const router = express.Router();
 const settingsController = require('../controllers/settings.controller');
-const { authenticate } = require('../middleware/auth.middleware');
+const { authenticate, authenticateAny } = require('../middleware/auth.middleware');
 const { authorizeRoles } = require('../middleware/rbac.middleware');
 
 // Public route for frontend ThemeProvider
 router.get('/school-profile', settingsController.getSchoolProfile);
+
+router.get('/holidays', authenticateAny, authorizeRoles('ADMIN', 'TEACHER', 'PARENT'), settingsController.getHolidays);
 
 router.use(authenticate);
 
@@ -13,7 +15,6 @@ router.use(authenticate);
 router.get('/', authorizeRoles('ADMIN', 'TEACHER'), settingsController.getSettings);
 router.get('/subjects', authorizeRoles('ADMIN', 'TEACHER'), settingsController.getSubjects);
 router.get('/subject-allocations', authorizeRoles('ADMIN', 'TEACHER'), settingsController.getSubjectAllocations);
-router.get('/holidays', authorizeRoles('ADMIN', 'TEACHER', 'STUDENT', 'PARENT'), settingsController.getHolidays);
 
 // Mutations & Backups restricted to Admin
 router.use(authorizeRoles('ADMIN'));
