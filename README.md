@@ -9,7 +9,7 @@
 
 **Shree Dhaneshkumar Jasvantlal Maheta High School**, established in 1959 in Bhavnagar, Gujarat, India, is a distinguished educational institution. This software repository encompasses its cloud-native, enterprise-grade **School Enterprise Resource Planning (ERP) platform**. 
 
-Engineered with best-in-class modern SaaS product principles, the system brings together academic administration, financial management, examination evaluation, attendance tracking, and home-school messaging into a multi-role web platform supporting **Administrators, Teachers, Students, and Parents**.
+Engineered with modern SaaS product principles, the system brings together academic administration, financial management, examination evaluation, attendance tracking, and home-school messaging into a multi-role web platform supporting **Administrators (Principal), Teachers, and Parents** (with a companion multilingual public school website in `Website/`).
 
 ---
 
@@ -19,22 +19,23 @@ The codebase is organized as a professional modular workspace monorepo:
 
 ```
 d:/DJMHS/
-├── frontend/             # React (Vite) Single Page Application with Tailwind CSS
+├── frontend/             # React (Vite) ERP Single Page Application with Tailwind CSS
 │   ├── src/
-│   │   ├── components/   # Reusable UI Design System primitives (DataTable, Forms, Modals)
+│   │   ├── components/   # Reusable UI Design System primitives (DataTable, Forms, Portal Modals)
 │   │   ├── features/     # Feature modules (auth, dashboard, staff, students, exams, etc.)
 │   │   ├── services/     # Axios API client, TanStack Query connectors
 │   │   └── types/        # Comprehensive TypeScript schemas & domain type definitions
 │   └── package.json
+├── Website/              # Multilingual public school website (/en/, /hi/, /gu/) with offline inquiry queue
 ├── backend/              # Node.js + Express REST API Server
 │   ├── src/
 │   │   ├── controllers/  # Route handler logic per feature module
-│   │   ├── middleware/   # JWT verification, RBAC Matrix enforcement, Rate Limiting
-│   │   ├── services/     # Core logic, PDF generator, Excel bulk importer, Notifications
-│   │   └── app.js        # Express configuration and API router mount point
-│   ├── prisma/           # PostgreSQL normalized schema and seeding scripts
+│   │   ├── middleware/   # Separate Staff (JWT+Session) & Parent (TOTP+ParentSession) auth, RBAC, Rate Limiting
+│   │   ├── models/mongo/ # Mongoose models (Announcement, Notification, MessageLog)
+│   │   ├── services/     # Core logic, PDF generator, Excel/OCR bulk importer, Notifications
+│   │   └── app.js        # Express configuration, Helmet/CORS whitelist, and API router mount point
+│   ├── prisma/           # PostgreSQL normalized schema (schema.prisma) and seeding scripts
 │   └── package.json
-├── database/             # ER diagrams, SQL query archives, and schema backups
 ├── docs/                 # Operational manuals and PRD specifications
 ├── uploads/              # Object file storage directory for documents and avatars
 └── package.json          # Monorepo concurrent execution script configuration
@@ -49,15 +50,15 @@ d:/DJMHS/
 - **Styling & Aesthetics:** Vanilla & Tailwind CSS implementing the bespoke **Royal Blue (`#1D4ED8`) & Golden Yellow (`#F59E0B`)** institutional design system with crisp Inter typography and soft-shadow `rounded-2xl` structural geometry.
 - **Form Architecture:** React Hook Form accompanied by runtime Zod validation and automatic draft persistence.
 - **Backend API Engine:** Node.js & Express.js with structured error boundaries and enterprise REST patterns.
-- **Security Suite:** JSON Web Tokens (Access + Refresh cookies), bcrypt password hashing, 5-strike automatic account lockouts, Helmet headers, and granular Role-Based Access Control (RBAC).
-- **Database Layer:** PostgreSQL relational engine accessed via type-safe Prisma ORM with comprehensive indices and soft deletion capabilities (`deletedAt`).
-- **Reporting Engines:** PDFKit for formal receipts & report cards; ExcelJS for high-performance spreadsheet import/export.
+- **Security Suite:** Separate **Staff/Admin** (`User` + `Session`, bcrypt password + JWT `actorType: 'STAFF'`) and **Parent** (`Parent` + `ParentSession`, passwordless TOTP Authenticator + recovery codes + JWT `actorType: 'PARENT'`) authentication, 5-strike automatic lockouts, Helmet headers, explicit CORS origin whitelist, `no-store` API cache headers, and granular RBAC (`Role` / `Permission`).
+- **Database Layer:** Hybrid PostgreSQL (via Prisma ORM with soft deletion `deletedAt`) for core academic/ERP/auth records + MongoDB Atlas (via Mongoose) for `Announcement`, `Notification`, and `MessageLog`.
+- **Reporting & Imports:** PDFKit for formal receipts, bonafide/leaving certificates & report cards; ExcelJS & Tesseract OCR for bulk spreadsheet/image import and export.
 
 ---
 
 ## 3. Supported Institutional Modules
 
-1. **Authentication & Identity Security** — Role resolution, OTP recovery, concurrent session management, enforced 1st-login password change.
+1. **Authentication & Identity Security** — Admin/Teacher password login (`User` + `Session`), passwordless Parent TOTP Authenticator login with 8 single-use recovery codes (`Parent` + `ParentSession`), Admin one-time QR/link onboarding & reset, concurrent session management, and enforced 1st-login password change for staff.
 2. **Role-Based Dashboards** — Personalized real-time KPI aggregations for Administrators, Teachers, and Parents (with integrated multi-sibling switcher).
 3. **Staff & Faculty Management** — Lifecycle records, departments, automated SMS/Email account provisioning, and Excel bulk partial-success importing.
 4. **Student Lifecycle & Promotion Engine** — Admission processing, immutable General Register (GR) numbering, annual roll sequencing, document storage, and end-of-year batch promotions.
@@ -81,13 +82,16 @@ d:/DJMHS/
 npm install
 
 # 2. Configure environment variables in backend/.env
-# Example: DATABASE_URL="postgresql://postgres:password@localhost:5432/sdjm_erp"
+# Required: DATABASE_URL, JWT_ACCESS_SECRET, JWT_REFRESH_SECRET, TOTP_ENCRYPTION_KEY (64 hex chars), FRONTEND_URL, MONGODB_URI (optional)
 
-# 3. Synchronize Prisma Schema with PostgreSQL database & seed sample institutional records
-npm run db:migrate -w backend
-npm run db:seed -w backend
+# 3. Synchronize Prisma Schema with PostgreSQL database & seed institutional records
+cd backend
+npx prisma db push
+npx prisma generate
+npm run db:seed
 
 # 4. Launch concurrent frontend dev server (Vite - Port 5173) and API server (Express - Port 5000)
+cd ..
 npm run dev
 ```
 

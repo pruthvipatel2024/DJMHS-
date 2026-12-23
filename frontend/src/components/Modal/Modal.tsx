@@ -1,4 +1,5 @@
 import React from 'react';
+import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
 
 interface ModalProps {
@@ -30,8 +31,8 @@ const Modal: React.FC<ModalProps> = ({
     '6xl': 'max-w-6xl',
   };
 
-  return (
-    <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-2.5 sm:p-4 overflow-y-auto animate-in fade-in duration-150">
+  return createPortal(
+    <div className="fixed inset-0 z-50 !m-0 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-2.5 sm:p-4 overflow-y-auto animate-in fade-in duration-150">
       <div className={`bg-white rounded-2xl shadow-2xl border border-slate-100 w-full ${maxWidthClasses[maxWidth]} overflow-hidden relative my-auto max-h-[92vh] flex flex-col`}>
         
         {/* Modal Header */}
@@ -54,7 +55,8 @@ const Modal: React.FC<ModalProps> = ({
           {children}
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 };
 
